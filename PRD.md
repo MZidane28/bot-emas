@@ -272,21 +272,26 @@ Antam jual dan harga buyback". Keduanya tidak tersedia:
 
 ### 6.5 Seri yang dipantau
 
-| Seri | Satuan | Frekuensi perubahan |
-|---|---|---|
-| `lm_pegadaian` 1 gram | rupiah | sekali sehari |
-| `spot_xauusd` | USD per troy ounce | tiap siklus |
+| Seri | Satuan | Frekuensi perubahan | Dinotifikasi |
+|---|---|---|---|
+| `lm_pegadaian` 1 gram | rupiah | sekali sehari | ya |
+| `spot_xauusd` | USD per troy ounce | tiap siklus | tidak |
+| `usdidr` | rupiah per dolar | tiap siklus | tidak |
 
-Harga fisik saja tidak cukup: ia hanya berubah sekali sehari, sehingga
-notifikasi "realtime" yang diminta pengguna tidak akan pernah terjadi di antara
-pembaruan harian. Spot memberi pergerakan intraday, dan karena premium batangan
-bersifat kira-kira perkalian tetap, persentase gerakan spot mendekati
-persentase gerakan harga fisik keesokan harinya.
+Hanya harga emas Indonesia yang dinotifikasi. Pengguna membeli di toko emas di
+dalam negeri, jadi harga spot dunia dan kurs dolar tidak dapat ia belanjakan;
+menampilkannya hanya menambah angka yang harus diabaikan.
 
-Pesan spot menyertakan nilai setara rupiah per gram pada kurs saat itu, dengan
-pernyataan eksplisit bahwa angka itu **belum termasuk premium batangan**
-(+5,5% untuk 1 kg, +8,8% untuk 1 gram menurut pengukuran di §5.3). Tanpa
-pernyataan itu angka tersebut akan disalahartikan sebagai harga beli.
+Spot dan kurs tetap dikumpulkan dan disimpan sebagai data untuk ramalan dan
+riwayat. Keduanya berhenti memicu notifikasi, bukan berhenti dikumpulkan.
+
+Konsekuensi yang diterima pengguna: spot adalah satu-satunya seri yang bergerak
+tiap siklus, jadi notifikasi harga kini paling banyak **sekali sehari**, bukan
+realtime. Cron 30 menit tetap diperlukan untuk mengumpulkan spot dan kurs serta
+mengisi tanggal yang bolong, bukan untuk notifikasi.
+
+Keputusan ini membatalkan keputusan sebelumnya di versi PRD yang lebih awal,
+yang memantau spot justru supaya ada pergerakan intraday.
 
 ### 6.6 Penyimpanan patokan
 

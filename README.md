@@ -359,10 +359,15 @@ Aturan yang berlaku (PRD §6):
 | Jam tenang | 22.00–06.00 WIB | Gerakan digabung ke notifikasi pertama setelahnya, karena patokan tidak diperbarui selama jam tenang |
 | Health check | 2 siklus gagal berurutan | Bot yang sepi ambigu: "harga stabil" tidak bisa dibedakan dari "bot mati tiga hari lalu" |
 
-Seri yang dipantau: harga Logam Mulia Pegadaian 1 gram (rupiah, berubah sekali
-sehari) dan spot XAU/USD (berubah tiap siklus). Pesan untuk spot menyertakan
-nilai setara rupiah per gram pada kurs saat itu, dan menyatakan bahwa angka itu
-belum termasuk premium batangan.
+Yang dinotifikasi hanya satu seri: harga Logam Mulia Pegadaian 1 gram dalam
+rupiah. Spot XAU/USD dan kurs USD/IDR tetap dikumpulkan sebagai data untuk
+ramalan dan riwayat, tetapi tidak memicu notifikasi, karena pengguna membeli di
+toko emas di dalam negeri dan tidak dapat membelanjakan harga dunia.
+
+Akibatnya notifikasi harga paling banyak sekali sehari, bukan realtime: harga
+logam mulia hanya berubah sekali sehari, dan spot adalah satu-satunya seri yang
+bergerak tiap siklus. Cron 30 menit masih diperlukan untuk mengumpulkan spot
+dan kurs serta mengisi tanggal yang bolong.
 
 Baris yang `raw_ok=0` atau `stale_flag=1` tidak pernah memicu notifikasi. Nilai
 sampah dan kolom yang berhenti diperbarui tidak boleh terbaca sebagai harga

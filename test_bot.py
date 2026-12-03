@@ -336,16 +336,24 @@ def _seed_price(conn, value, day_offset=0, metric="lm_pegadaian"):
                csv_path=None)
 
 
-_tick = [0]
+_lm_tick = [0]
 
 
-def _seed_spot(conn, value):
-    """Tambah satu tick spot. Seri tick tidak punya obs_date, jadi tidak basi."""
-    _tick[0] += 1
+def _seed_lm(conn, value):
+    """Gerakkan harga logam mulia hari ini.
+
+    Tiap pemanggilan memakai nama sumber berbeda supaya barisnya tidak
+    ter-dedup oleh UNIQUE INDEX ux_daily, dan obs_date hari ini supaya tidak
+    ditandai basi. _latest memilih ts_utc terbaru, jadi nilai terakhirlah
+    yang terbaca.
+    """
+    _lm_tick[0] += 1
+    d = date.today().strftime("%Y-%m-%d")
     ts = (datetime.now(timezone.utc).replace(microsecond=0)
-          + timedelta(seconds=_tick[0])).isoformat()
-    store.save(conn, [sources.Obs(ts, None, "gold-api", "spot_xauusd", None,
-                                  value, "USD", None)], csv_path=None)
+          + timedelta(seconds=_lm_tick[0])).isoformat()
+    store.save(conn, [sources.Obs(ts, d, "uji-%d" % _lm_tick[0],
+                                  "lm_pegadaian", 1.0, value, "IDR", None)],
+               csv_path=None)
 
 
 def _seed_rate(conn, value=18400.0):
@@ -378,16 +386,16 @@ def test_notify_first_run_seeds_without_sending():
 
 def test_notify_sends_above_threshold_only():
     conn = store.connect(":memory:", csv_path=None)
-    _seed_spot(conn, 1000.0)
+    _seed_lm(conn, 2000000.0)
     _seed_rate(conn)
     sink, path = _Sink(), _state_path()
     notify.run(conn, sender=sink, now=_at(10), state_path=path)   # semai
 
-    _seed_spot(conn, 1004.0)                # +0,40%, di bawah ambang
+    _seed_lm(conn, 2008000.0)                # +0,40%, di bawah ambang
     notify.run(conn, sender=sink, now=_at(11), state_path=path)
     assert sink.sent == [], sink.sent
 
-    _seed_spot(conn, 1008.0)                # +0,80% dari patokan
+    _seed_lm(conn, 2016000.0)                # +0,80% dari patokan
     notify.run(conn, sender=sink, now=_at(12), state_path=path)
     assert len(sink.sent) == 1, sink.sent
     assert "0,80%" in sink.sent[0], sink.sent[0]
@@ -397,12 +405,12 @@ def test_notify_compares_to_last_notified_not_last_cycle():
     # Tiga langkah 0,2% tidak pernah melewati ambang bila dibandingkan ke
     # siklus sebelumnya, tetapi totalnya 0,6% terhadap patokan. PRD §6.1.
     conn = store.connect(":memory:", csv_path=None)
-    _seed_spot(conn, 1000.0)
+    _seed_lm(conn, 2000000.0)
     _seed_rate(conn)
     sink, path = _Sink(), _state_path()
     notify.run(conn, sender=sink, now=_at(9), state_path=path)
-    for i, v in enumerate((1002.0, 1004.0, 1006.0)):
-        _seed_spot(conn, v)
+    for i, v in enumerate((2004000.0, 2008000.0, 2012000.0)):
+        _seed_lm(conn, v)
         notify.run(conn, sender=sink, now=_at(10 + i), state_path=path)
     assert len(sink.sent) == 1, sink.sent
     assert "0,60%" in sink.sent[0], sink.sent[0]
@@ -410,41 +418,41 @@ def test_notify_compares_to_last_notified_not_last_cycle():
 
 def test_notify_cooldown_holds_small_move_not_large():
     conn = store.connect(":memory:", csv_path=None)
-    _seed_spot(conn, 1000.0)
+    _seed_lm(conn, 2000000.0)
     _seed_rate(conn)
     sink, path = _Sink(), _state_path()
     notify.run(conn, sender=sink, now=_at(10), state_path=path)
 
-    _seed_spot(conn, 1010.0)                # +1,0%
+    _seed_lm(conn, 2020000.0)                # +1,0%
     notify.run(conn, sender=sink, now=_at(10), state_path=path)
     assert len(sink.sent) == 1
 
     # 10 menit kemudian, gerakan ~1% lagi: tertahan cooldown 30 menit.
-    _seed_spot(conn, 1020.0)
+    _seed_lm(conn, 2040000.0)
     later = _at(10) + timedelta(minutes=10)
     notify.run(conn, sender=sink, now=later, state_path=path)
     assert len(sink.sent) == 1, sink.sent
 
     # Gerakan >2% melewati cooldown.
-    _seed_spot(conn, 1045.0)                # +3,5% dari patokan 1.010
+    _seed_lm(conn, 2090000.0)                # +3,47% dari patokan 2.020.000
     notify.run(conn, sender=sink, now=later, state_path=path)
     assert len(sink.sent) == 2, sink.sent
 
 
 def test_notify_quiet_hours_merges_movement():
     conn = store.connect(":memory:", csv_path=None)
-    _seed_spot(conn, 1000.0)
+    _seed_lm(conn, 2000000.0)
     _seed_rate(conn)
     sink, path = _Sink(), _state_path()
     notify.run(conn, sender=sink, now=_at(20), state_path=path)
 
-    _seed_spot(conn, 1008.0)                # +0,8% saat jam tenang
+    _seed_lm(conn, 2016000.0)                # +0,8% saat jam tenang
     notify.run(conn, sender=sink, now=_at(23), state_path=path)
     assert sink.sent == [], sink.sent
     # Patokan harus tetap di nilai lama, bukan diperbarui diam-diam.
-    assert notify.load_state(path)["series"]["spot_xauusd:None"]["value"] == 1000.0
+    assert notify.load_state(path)["series"]["lm_pegadaian:1.0"]["value"] == 2000000.0
 
-    _seed_spot(conn, 1012.0)                # pagi: total +1,2% dari patokan
+    _seed_lm(conn, 2024000.0)                # pagi: total +1,2% dari patokan
     notify.run(conn, sender=sink, now=_at(7), state_path=path)
     assert len(sink.sent) == 1, sink.sent
     assert "1,20%" in sink.sent[0], sink.sent[0]
@@ -516,7 +524,7 @@ def test_notify_message_has_fields_prd_requires():
     notify.run(conn, sender=sink, now=_at(11), state_path=path)
     msg = sink.sent[0]
     for want in ("Rp2.020.000", "Rp20.000", "1,00%", "Rp2.000.000",
-                 "harga-emas.org", "Kurs dolar", "Rp18.400", "naik",
+                 "harga-emas.org", "naik",
                  forecast.tanggal(date.today().strftime("%Y-%m-%d"))):
         assert want in msg, (want, msg)
 
@@ -1001,10 +1009,10 @@ def test_messages_are_free_of_technical_jargon():
     _no_jargon(forecast.message(conn), "pesan ramalan")
 
     sink, path = _Sink(), _state_path()
-    _seed_spot(conn, 1000.0)
+    _seed_lm(conn, 2000000.0)
     _seed_rate(conn)
     notify.run(conn, sender=sink, now=_at(10), state_path=path)
-    _seed_spot(conn, 1020.0)
+    _seed_lm(conn, 2040000.0)
     notify.run(conn, sender=sink, now=_at(12), state_path=path)
     harga = [m for m in sink.sent if "Harga emas" in m]
     assert harga, sink.sent
@@ -1138,10 +1146,10 @@ def test_all_messages_are_valid_telegram_html():
     _check_html(forecast.message(conn), "pesan ramalan")
 
     sink, path = _Sink(), _state_path()
-    _seed_spot(conn, 1000.0)
+    _seed_lm(conn, 2000000.0)
     _seed_rate(conn)
     notify.run(conn, sender=sink, now=_at(10), state_path=path)
-    _seed_spot(conn, 1020.0)
+    _seed_lm(conn, 2040000.0)
     notify.run(conn, sender=sink, now=_at(12), state_path=path)
     harga = [m for m in sink.sent if "Harga emas" in m]
     assert harga, sink.sent

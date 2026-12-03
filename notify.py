@@ -54,15 +54,19 @@ FAIL_STREAK_ALERT = 2
 # harga pagi.
 FORECAST_HOUR_WIB = 8
 WIB = timezone(timedelta(hours=7))
-TROY_OZ_GRAM = 31.1034768
 API_TIMEOUT = 20
 
-# (metrik, ukuran gram, label, mata uang, harian)
+# (metrik, ukuran gram, label, harian)
 # Harian berarti urutan yang benar adalah obs_date, bukan urutan penyimpanan:
 # backfill memasukkan baris lama setelah baris baru.
+#
+# Hanya harga emas Indonesia yang dinotifikasi: pengguna membeli di toko emas
+# di dalam negeri, jadi spot dunia XAU/USD dan kurs dolar tetap dikumpulkan
+# sebagai data untuk ramalan dan riwayat, tetapi tidak memicu notifikasi.
+# Konsekuensi: harga logam mulia hanya berubah sekali sehari, jadi notifikasi
+# harga kini paling banyak sekali sehari, bukan tiap siklus 30 menit.
 SERIES = [
-    ("lm_pegadaian", 1.0, "Emas 1 gram (Logam Mulia Pegadaian)", "IDR", True),
-    ("spot_xauusd", None, "Spot emas XAU/USD", "USD", False),
+    ("lm_pegadaian", 1.0, "Emas 1 gram (Logam Mulia Pegadaian)", True),
 ]
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
@@ -347,23 +351,6 @@ def _latest(conn, metric, unit, daily):
     ).fetchone()
 
 
-RATE_PRIMARY = "fxratesapi"
-
-
-def _rate(conn):
-    """Kurs terbaru: (nilai, sumber, ts_utc) atau None.
-
-    Sumber utama diutamakan, cadangan hanya bila utama tidak ada. Memilih
-    "baris terbaru menurut ts_utc" selalu memilih cadangan, karena kedua
-    sumber disimpan dalam satu siklus dan cadangan disimpan terakhir.
-    """
-    sql = ("SELECT value, source, ts_utc FROM observations"
-           " WHERE metric='usdidr' AND raw_ok=1 %s"
-           " ORDER BY ts_utc DESC, id DESC LIMIT 1")
-    row = conn.execute(sql % "AND source=?", (RATE_PRIMARY,)).fetchone()
-    return row or conn.execute(sql % "").fetchone()
-
-
 # --- penyusunan pesan -------------------------------------------------------
 
 def price_report(conn, state, now):
@@ -375,7 +362,7 @@ def price_report(conn, state, now):
     """
     moved, new_base, seeded, biggest = [], {}, [], 0.0
 
-    for metric, unit, label, currency, daily in SERIES:
+    for metric, unit, label, daily in SERIES:
         row = _latest(conn, metric, unit, daily)
         if not row:
             continue
@@ -396,7 +383,7 @@ def price_report(conn, state, now):
             continue
         if abs(pct) > abs(biggest):
             biggest = pct
-        moved.append((label, currency, value, prev, change, pct,
+        moved.append((label, value, prev, change, pct,
                       ts_utc, obs_date, source, base))
         new_base[key] = {"value": value, "at": now.isoformat(),
                          "obs": obs_date or ts_utc}
@@ -408,45 +395,25 @@ def price_report(conn, state, now):
     if not moved:
         return None, {}, 0.0, seeded
 
-    rate = _rate(conn)
     naik = biggest > 0
     lines = ["%s <b>Harga emas %s</b>" % ("\U0001F4C8" if naik else "\U0001F4C9",
                                           "naik" if naik else "turun"), ""]
 
-    for (label, currency, value, prev, change, pct,
+    for (label, value, prev, change, pct,
          ts_utc, obs_date, source, base) in moved:
         kata = "naik" if change > 0 else "turun"
-        if currency == "IDR":
-            lines.append("<b>%s</b>" % esc(label))
-            lines.append("\u2022 sekarang <b>%s</b>" % _rp(value))
-            lines.append("\u2022 %s <b>%s</b> (%s%%) dari %s"
-                         % (kata, _rp(abs(change)),
-                            _num(abs(pct) * 100, 2), _rp(prev)))
-            lines.append("\u2022 harga itu terakhir kami kabarkan %s"
-                         % _wib(base.get("at")))
-            lines.append("\u2022 data harga %s, <i>%s</i>"
-                         % (forecast.tanggal(obs_date) if obs_date
-                            else _wib(ts_utc), esc(source)))
-        else:
-            lines.append("<b>Harga emas dunia</b>")
-            lines.append("\u2022 <b>%s</b> dolar AS per ons, %s %s%% dari %s"
-                         % (_num(value, 2), kata,
-                            _num(abs(pct) * 100, 2), _num(prev, 2)))
-            if rate:
-                per_gram = value / TROY_OZ_GRAM * rate[0]
-                lines.append("\u2022 setara <b>%s</b> per gram dengan kurs "
-                             "sekarang" % _rp(per_gram))
-                lines.append("\u2022 itu harga bahannya saja; di toko lebih "
-                             "tinggi karena ada ongkos cetak batangan dan "
-                             "untung penjual")
-            lines.append("\u2022 data %s, <i>%s</i>" % (_wib(ts_utc), esc(source)))
+        lines.append("<b>%s</b>" % esc(label))
+        lines.append("\u2022 sekarang <b>%s</b>" % _rp(value))
+        lines.append("\u2022 %s <b>%s</b> (%s%%) dari %s"
+                     % (kata, _rp(abs(change)),
+                        _num(abs(pct) * 100, 2), _rp(prev)))
+        lines.append("\u2022 harga itu terakhir kami kabarkan %s"
+                     % _wib(base.get("at")))
+        lines.append("\u2022 data harga %s, <i>%s</i>"
+                     % (forecast.tanggal(obs_date) if obs_date
+                        else _wib(ts_utc), esc(source)))
         lines.append("")
 
-    if rate:
-        umur = _age(rate[2], now)
-        lines.append("<i>Kurs dolar %s, %s.</i>" % (
-            _rp(rate[0]),
-            "baru diperbarui" if umur == "baru" else "data %s lalu" % umur))
     return "\n".join(lines).rstrip(), new_base, biggest, seeded
 
 
