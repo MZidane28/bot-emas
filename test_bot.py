@@ -13,6 +13,7 @@ import sys
 import tempfile
 from datetime import date, datetime, timedelta, timezone
 
+import chart
 import collect
 import evaluate
 import forecast
@@ -458,7 +459,7 @@ def test_notify_health_after_two_consecutive_failures():
     notify.run(conn, failures=["spot: HTTP 503"], sender=sink,
                now=_at(10), state_path=path)
     assert len(sink.sent) == 1, sink.sent
-    assert "2 siklus" in sink.sent[0], sink.sent[0]
+    assert "2 kali berturut-turut" in sink.sent[0], sink.sent[0]
     # Tidak diulang tiap siklus selama masih gagal.
     notify.run(conn, failures=["spot: HTTP 503"], sender=sink,
                now=_at(10), state_path=path)
@@ -473,7 +474,7 @@ def test_notify_health_reports_recovery():
                    now=_at(10), state_path=path)
     notify.run(conn, sender=sink, now=_at(10), state_path=path)
     assert len(sink.sent) == 2, sink.sent
-    assert "normal kembali" in sink.sent[1], sink.sent[1]
+    assert "Semuanya normal" in sink.sent[1], sink.sent[1]
     # Pemulihan dilaporkan sekali saja.
     notify.run(conn, sender=sink, now=_at(10), state_path=path)
     assert len(sink.sent) == 2, sink.sent
@@ -514,9 +515,9 @@ def test_notify_message_has_fields_prd_requires():
     _seed_price(conn, 2020000.0, 0)
     notify.run(conn, sender=sink, now=_at(11), state_path=path)
     msg = sink.sent[0]
-    for want in ("Rp2.020.000", "+Rp20.000", "+1,00%", "harga-emas.org",
-                 "Kurs USD/IDR", "18.400,00", "fxratesapi", "umur",
-                 date.today().strftime("%Y-%m-%d")):
+    for want in ("Rp2.020.000", "Rp20.000", "1,00%", "Rp2.000.000",
+                 "harga-emas.org", "Kurs dolar", "Rp18.400", "Naik",
+                 forecast.tanggal(date.today().strftime("%Y-%m-%d"))):
         assert want in msg, (want, msg)
 
 
@@ -941,8 +942,11 @@ def test_forecast_message_states_disclaimer_and_method():
     msg = forecast.message(_forecast_conn())
     assert msg, "pesan kosong"
     assert forecast.DISCLAIMER in msg, msg
-    for want in ("80%", "95%", "1 hari ke depan", "7 hari ke depan",
-                 "naif + drift", "tidak punya daya prediksi"):
+    for want in ("Besok kemungkinan besar antara",
+                 "Seminggu lagi kemungkinan besar antara",
+                 "8 dari 10", "9,5 dari 10",
+                 "tidak lebih baik daripada menebak acak",
+                 "garis biru", "titik merah"):
         assert want in msg, (want, msg)
 
 
@@ -962,16 +966,141 @@ def test_notify_forecast_sent_once_per_day_after_eight_wib():
     sink, path = _Sink(), _state_path()
     # Sebelum jam 8 WIB: belum.
     notify.run(conn, sender=sink, now=_at(7), state_path=path)
-    assert not any("Ramalan" in m for m in sink.sent), sink.sent
+    assert not any("Perkiraan harga" in m for m in sink.sent), sink.sent
     # Jam 9 WIB: terkirim.
     notify.run(conn, sender=sink, now=_at(9), state_path=path)
-    fc = [m for m in sink.sent if "Ramalan" in m]
+    fc = [m for m in sink.sent if "Perkiraan harga" in m]
     assert len(fc) == 1, sink.sent
     # Siklus berikutnya pada hari yang sama: tidak diulang.
     notify.run(conn, sender=sink, now=_at(10), state_path=path)
-    assert len([m for m in sink.sent if "Ramalan" in m]) == 1, sink.sent
+    assert len([m for m in sink.sent if "Perkiraan harga" in m]) == 1, sink.sent
     # Jam tenang: tidak dikirim walau tanggalnya sudah berganti.
     assert not notify.forecast_due(notify.load_state(path), _at(23))
+
+
+# --- pesan harus terbaca orang awam -----------------------------------------
+
+JARGON = ("naif", "drift", "EWMA", "GARCH", "kuantil", "walk-forward",
+          "Diebold", "p-value", "varians", "volatilitas", "premium",
+          "empiris", "interval", "stale", "raw_ok", "persentil")
+
+
+def _no_jargon(msg, label):
+    low = msg.lower()
+    found = [w for w in JARGON if w.lower() in low]
+    assert not found, "%s memuat istilah teknis: %s\n%s" % (label, found, msg)
+
+
+def test_messages_are_free_of_technical_jargon():
+    """Pesan Telegram dibaca orang yang tidak mengenal istilah statistik.
+
+    Daftar istilahnya bukan selera: tiap kata di JARGON pernah ada di pesan,
+    dan tiap kata itu butuh penjelasan satu paragraf sebelum berarti apa pun.
+    """
+    conn = _forecast_conn()
+    _no_jargon(forecast.message(conn), "pesan ramalan")
+
+    sink, path = _Sink(), _state_path()
+    _seed_spot(conn, 1000.0)
+    _seed_rate(conn)
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    _seed_spot(conn, 1020.0)
+    notify.run(conn, sender=sink, now=_at(12), state_path=path)
+    harga = [m for m in sink.sent if "Harga emas" in m]
+    assert harga, sink.sent
+    _no_jargon(harga[0], "pesan harga")
+
+    st = notify.load_state(path)
+    for _ in range(2):
+        sakit = notify.health_report(st, ["sumber -> HTTP 503"], _at(10))
+    _no_jargon(sakit, "pesan kesehatan")
+    _no_jargon(notify.health_report(st, [], _at(10)), "pesan pulih")
+
+
+def test_forecast_message_fits_telegram_caption():
+    # Caption Telegram 1.024 karakter. Kalau lewat, split_caption memotong di
+    # batas paragraf dan sisanya dikirim terpisah, bukan hilang diam-diam.
+    msg = forecast.message(_forecast_conn())
+    cap, sisa = notify.split_caption(msg)
+    assert len(cap) <= notify.CAPTION_LIMIT, len(cap)
+    assert (cap + ("\n\n" + sisa if sisa else "")).replace("\n\n\n", "\n\n") \
+        .startswith(cap)
+    # Penafian tidak boleh hilang gara-gara pemotongan.
+    assert forecast.DISCLAIMER in (cap + sisa), (cap, sisa)
+
+
+def test_split_caption_cuts_at_paragraph_not_mid_word():
+    paras = ["paragraf %d %s" % (i, "x" * 200) for i in range(10)]
+    teks = "\n\n".join(paras)
+    cap, sisa = notify.split_caption(teks, limit=500)
+    assert len(cap) <= 500, len(cap)
+    # Potongannya harus berupa sejumlah paragraf utuh, bukan sebagian.
+    k = len(cap.split("\n\n"))
+    assert cap == "\n\n".join(paras[:k]), cap[-60:]
+    assert sisa == "\n\n".join(paras[k:]), sisa[:60]
+    assert sisa.startswith("paragraf "), sisa[:40]
+    # Teks pendek tidak dipotong sama sekali.
+    assert notify.split_caption("halo", limit=500) == ("halo", "")
+
+
+# --- grafik PNG -------------------------------------------------------------
+
+def test_png_is_structurally_valid():
+    """Penulis PNG ditulis sendiri, jadi strukturnya harus diperiksa."""
+    import struct as _s
+    import zlib as _z
+    w, h = 7, 5
+    data = chart.png_bytes(w, h, bytearray(b"\x10\x20\x30" * (w * h)))
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", data[:8]
+    pos, seen, idat = 8, [], b""
+    while pos < len(data):
+        ln = _s.unpack(">I", data[pos:pos + 4])[0]
+        tag = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + ln]
+        crc = _s.unpack(">I", data[pos + 8 + ln:pos + 12 + ln])[0]
+        assert crc == _z.crc32(tag + body) & 0xFFFFFFFF, tag
+        seen.append(tag)
+        if tag == b"IDAT":
+            idat += body
+        pos += 12 + ln
+    assert seen == [b"IHDR", b"IDAT", b"IEND"], seen
+    assert _s.unpack(">IIBBBBB", data[16:29]) == (w, h, 8, 2, 0, 0, 0)
+    # Scanline: satu byte filter di depan tiap baris, lalu RGB.
+    raw = _z.decompress(idat)
+    assert len(raw) == h * (1 + w * 3), len(raw)
+    for y in range(h):
+        assert raw[y * (1 + w * 3)] == 0, "filter harus 0"
+
+
+def test_price_chart_renders_and_is_deterministic():
+    series = _walk(60)
+    dates = [d for d, _ in series]
+    vals = [v for _, v in series]
+    bands = {k: {"0.8": (vals[-1] * (1 - 0.004 * k), vals[-1] * (1 + 0.004 * k)),
+                 "0.95": (vals[-1] * (1 - 0.008 * k), vals[-1] * (1 + 0.008 * k))}
+             for k in range(1, 8)}
+    a = chart.price_chart(dates, vals, bands)
+    b = chart.price_chart(dates, vals, bands)
+    assert a == b, "grafik harus sama untuk data yang sama"
+    assert a[:8] == b"\x89PNG\r\n\x1a\n"
+    # Tanpa ramalan pun harus jadi.
+    assert chart.price_chart(dates, vals)[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_chart_axis_labels_are_whole_rupiah_not_thousands():
+    # Label '2.363' akan dibaca orang awam sebagai dua ribu rupiah.
+    assert chart._rupiah(2363000) == "2.363.000"
+    assert chart._rupiah(2363000.4) == "2.363.000"
+    # Garis bantu harus jatuh di kelipatan bulat.
+    assert chart._nice_step(300000.0) in (100000.0, 50000.0), \
+        chart._nice_step(300000.0)
+    assert chart._nice_step(0.0) > 0
+
+
+def test_chart_png_from_real_pipeline():
+    png = forecast.chart_png(_forecast_conn())
+    assert png and png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(png) > 1000, len(png)
 
 
 def main():

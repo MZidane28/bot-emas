@@ -100,6 +100,7 @@ karena ia mengubah baris yang sudah ada.
 | `evaluate.py` | Evaluasi walk-forward: baseline titik dan cakupan interval |
 | `garch.py` | GARCH(1,1)-t, Nelder-Mead, kuantil t dan normal, FHS. Semua tanpa dependensi |
 | `forecast.py` | Ramalan titik dan rentang yang dikirim ke pengguna |
+| `chart.py` | Penulis PNG dan grafik harga, ditulis sendiri karena tanpa dependensi |
 | `data/coverage.json` | Cakupan interval terukur, dibaca `forecast.py` |
 | `BASELINE.md` | Hasil evaluasi baseline, dihasilkan `evaluate.py --report` |
 | `backfill.py` | Tarik riwayat harian sejak 22 Februari 2023 |
@@ -234,6 +235,19 @@ membaca alasannya.
    pemasangan akan membekukan sigma puluhan hari dan membuat angka cakupannya
    tidak berarti.
 
+22. **Caption Telegram dibatasi 1.024 karakter.** Pesan ramalan sekarang 975,
+   jadi muat, tetapi harga emas akan bertambah digit suatu saat.
+   `notify.split_caption` memotong di batas paragraf dan mengirim sisanya
+   sebagai pesan terpisah, supaya penafiannya tidak hilang diam-diam.
+
+23. **Label sumbu grafik harus angka rupiah penuh.** Label `2.363` akan
+   dibaca orang awam sebagai dua ribu tiga ratus rupiah, bukan dua juta tiga
+   ratus enam puluh tiga ribu. Sembilan digit muat di margin kiri.
+
+24. **`sendPhoto` memakai multipart, bukan form biasa.** Batas boundary-nya
+   dibuat dari `os.urandom(16).hex()`, karena boundary tetap bisa saja muncul
+   di dalam byte PNG dan memotong badan permintaan di tempat yang salah.
+
 ## Ramalan
 
 Titik ramalan: naif + drift. Rentang: **EWMA(0,94) dengan koreksi rasio
@@ -251,9 +265,41 @@ kuantil **tengah** lebih sempit daripada normal. Kodenya tetap ada di
 `garch.py` karena laporan mingguan membandingkannya; kalau suatu saat ia
 menang, laporan akan menunjukkannya.
 
-Ramalan dikirim sekali sehari setelah jam 8 WIB, selalu sebagai rentang,
-selalu menyertakan cakupan empiris yang terukur apa adanya, dan selalu
-menyertakan penafian bahwa ini bukan saran keuangan.
+Ramalan dikirim sekali sehari setelah jam 8 WIB sebagai **gambar PNG** berisi
+grafik 60 hari terakhir dengan pita ramalannya, plus caption penjelasan.
+
+### Bahasa pesan
+
+Pesan Telegram ditulis untuk pembaca yang tidak mengenal istilah statistik.
+Tidak ada kata "naif", "drift", "EWMA", "GARCH", "kuantil", "walk-forward",
+"varians", "volatilitas", "premium" atau "cakupan empiris" di dalamnya; semua
+itu ada di sini dan di [BASELINE.md](BASELINE.md) untuk yang mau memeriksa.
+`test_messages_are_free_of_technical_jargon` menegakkan aturan itu atas
+keempat jenis pesan, jadi istilah teknis tidak bisa menyelinap masuk lagi.
+
+Terjemahan yang dipakai:
+
+| Di dalam kode dan laporan | Di pesan Telegram |
+|---|---|
+| Interval 80% | "kemungkinan besar", dijelaskan sebagai "8 dari 10 kali" |
+| Cakupan empiris 82,14% | "kenyataannya kena 8,2 dari 10" |
+| Premium batangan | "ongkos cetak batangan dan untung penjual" |
+| Titik ramalan tidak signifikan | "tebakan arah kami tidak lebih baik daripada menebak acak" |
+| Harga spot XAU/USD | "harga emas dunia, sekian dolar AS per ons" |
+
+Setiap pesan ramalan selalu memuat rentangnya, ketepatan rentang itu apa
+adanya, dan penafian bahwa ini bukan saran keuangan.
+
+### Grafik
+
+`chart.py` menulis PNG sendiri: RGB 8-bit tanpa interlace, satu IHDR, satu
+IDAT berisi scanline yang dikompresi zlib, lalu IEND. Fontnya hanya angka dan
+beberapa tanda baca, 3x5 piksel. Itu disengaja — semua kata ada di caption,
+dan font huruf lengkap berarti ~70 glif yang harus ditulis tangan tanpa ada
+yang membutuhkannya.
+
+Warna: biru untuk harga yang sudah terjadi, titik merah untuk hari ini, hijau
+tua untuk rentang 8 dari 10, hijau muda untuk rentang 9,5 dari 10.
 
 ## Baseline titik
 

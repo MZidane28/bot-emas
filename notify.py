@@ -59,7 +59,7 @@ API_TIMEOUT = 20
 # Harian berarti urutan yang benar adalah obs_date, bukan urutan penyimpanan:
 # backfill memasukkan baris lama setelah baris baru.
 SERIES = [
-    ("lm_pegadaian", 1.0, "Logam mulia Pegadaian 1 gram", "IDR", True),
+    ("lm_pegadaian", 1.0, "Emas 1 gram (Logam Mulia Pegadaian)", "IDR", True),
     ("spot_xauusd", None, "Spot emas XAU/USD", "USD", False),
 ]
 
@@ -141,18 +141,16 @@ def config(env_path=ENV_PATH):
 
 # --- pengiriman -------------------------------------------------------------
 
-def send_telegram(text, token, chat_id, timeout=API_TIMEOUT):
-    data = urllib.parse.urlencode({
-        "chat_id": chat_id,
-        "text": text,
-        "disable_web_page_preview": "true",
-    }).encode("utf-8")
-    url = "https://api.telegram.org/bot%s/sendMessage" % token
-    req = urllib.request.Request(
-        url, data=data, headers={"User-Agent": USER_AGENT})
+CAPTION_LIMIT = 1024          # batas caption Telegram
+
+
+def _post(url_path, body, content_type, token, timeout):
+    url = "https://api.telegram.org/bot%s/%s" % (token, url_path)
+    req = urllib.request.Request(url, data=body, headers={
+        "User-Agent": USER_AGENT, "Content-Type": content_type})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = json.loads(r.read().decode("utf-8", errors="replace"))
+            out = json.loads(r.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
         detail = ""
         try:
@@ -165,9 +163,39 @@ def send_telegram(text, token, chat_id, timeout=API_TIMEOUT):
     except Exception as e:
         raise NotifyError(
             "Telegram tidak terjangkau: %s" % str(e).replace(token, "***"))
-    if not body.get("ok"):
-        raise NotifyError("Telegram menolak: %s" % body.get("description"))
+    if not out.get("ok"):
+        raise NotifyError("Telegram menolak: %s" % out.get("description"))
     return True
+
+
+def send_photo(png, caption, token, chat_id, timeout=API_TIMEOUT):
+    """Kirim gambar PNG dengan caption. Caption dipotong di batas Telegram.
+
+    Pemanggil bertanggung jawab mengirim sisa teksnya; lihat run().
+    """
+    boundary = "BotEmas" + os.urandom(16).hex()
+    parts = []
+    for name, val in (("chat_id", str(chat_id)),
+                      ("caption", caption[:CAPTION_LIMIT])):
+        parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n'
+                      '\r\n%s\r\n' % (boundary, name, val)).encode("utf-8"))
+    parts.append(('--%s\r\nContent-Disposition: form-data; name="photo";'
+                  ' filename="grafik.png"\r\nContent-Type: image/png\r\n\r\n'
+                  % boundary).encode("utf-8"))
+    parts.append(bytes(png))
+    parts.append(("\r\n--%s--\r\n" % boundary).encode("utf-8"))
+    return _post("sendPhoto", b"".join(parts),
+                 "multipart/form-data; boundary=%s" % boundary, token, timeout)
+
+
+def send_telegram(text, token, chat_id, timeout=API_TIMEOUT):
+    data = urllib.parse.urlencode({
+        "chat_id": chat_id,
+        "text": text,
+        "disable_web_page_preview": "true",
+    }).encode("utf-8")
+    return _post("sendMessage", data,
+                 "application/x-www-form-urlencoded", token, timeout)
 
 
 # --- state ------------------------------------------------------------------
@@ -204,6 +232,21 @@ def save_state(state, path=STATE_PATH):
 def in_quiet_hours(now):
     h = now.astimezone(WIB).hour
     return h >= QUIET_START_WIB or h < QUIET_END_WIB
+
+
+def split_caption(text, limit=CAPTION_LIMIT):
+    """(caption, sisa). Dipotong di batas paragraf, bukan di tengah kata.
+
+    Caption Telegram dibatasi 1.024 karakter. Pesan ramalan sekarang 968, jadi
+    muat, tetapi harga emas akan bertambah digit suatu saat dan pemotongan
+    diam-diam akan memakan penafiannya.
+    """
+    if len(text) <= limit:
+        return text, ""
+    cut = text.rfind("\n\n", 0, limit)
+    if cut <= 0:
+        cut = limit
+    return text[:cut].rstrip(), text[cut:].lstrip()
 
 
 def forecast_due(state, now):
@@ -304,30 +347,42 @@ def price_report(conn, state, now):
         return None, {}, 0.0, seeded
 
     rate = _rate(conn)
-    arah = "naik" if biggest > 0 else "turun"
-    lines = ["Harga emas %s lebih dari %s%%." % (arah, _num(THRESHOLD * 100, 1)), ""]
+    naik = biggest > 0
+    lines = ["Harga emas %s" % ("naik" if naik else "turun"), ""]
+
     for (label, currency, value, prev, change, pct,
          ts_utc, obs_date, source, base) in moved:
+        kata = "Naik" if change > 0 else "Turun"
         if currency == "IDR":
-            now_s, chg_s, prev_s = _rp(value), _signed(change, 0, "Rp"), _rp(prev)
+            lines.append(label)
+            lines.append("Sekarang %s" % _rp(value))
+            lines.append("%s %s atau %s%% dari %s, harga yang terakhir kami "
+                         "kabarkan %s."
+                         % (kata, _rp(abs(change)), _num(abs(pct) * 100, 2),
+                            _rp(prev), _wib(base.get("at"))))
+            lines.append("Data harga %s dari %s."
+                         % (forecast.tanggal(obs_date) if obs_date
+                            else _wib(ts_utc), source))
         else:
-            now_s = "%s %s/oz" % (_num(value, 2), currency)
-            chg_s, prev_s = _signed(change, 2), _num(prev, 2)
-        lines.append(label)
-        lines.append("  %s  (%s / %s%%)" % (now_s, chg_s, _signed(pct * 100, 2)))
-        lines.append("  patokan %s sejak %s" % (prev_s, _wib(base.get("at"))))
-        if currency == "USD" and rate:
-            per_gram = value / TROY_OZ_GRAM * rate[0]
-            lines.append("  setara %s/gram pada kurs sekarang,"
-                         " belum termasuk premium batangan" % _rp(per_gram))
-        lines.append("  pengamatan %s, sumber %s" % (
-            obs_date or _wib(ts_utc), source))
+            lines.append("Harga emas dunia")
+            lines.append("%s dolar AS per ons, %s %s%% dari %s."
+                         % (_num(value, 2), kata.lower(),
+                            _num(abs(pct) * 100, 2), _num(prev, 2)))
+            if rate:
+                per_gram = value / TROY_OZ_GRAM * rate[0]
+                lines.append(
+                    "Kalau ditukar dengan kurs sekarang, kira-kira %s per "
+                    "gram. Itu harga bahannya saja. Harga beli di toko selalu "
+                    "lebih tinggi karena ada ongkos cetak batangan dan untung "
+                    "penjual." % _rp(per_gram))
+            lines.append("Data %s dari %s." % (_wib(ts_utc), source))
         lines.append("")
+
     if rate:
-        lines.append("Kurs USD/IDR %s (%s, umur %s)" % (
-            _num(rate[0], 2), rate[1], _age(rate[2], now)))
-    else:
-        lines.append("Kurs USD/IDR belum tersedia.")
+        umur = _age(rate[2], now)
+        lines.append("Kurs dolar %s, %s." % (
+            _rp(rate[0]),
+            "baru diperbarui" if umur == "baru" else "data %s lalu" % umur))
     return "\n".join(lines).rstrip(), new_base, biggest, seeded
 
 
@@ -337,24 +392,31 @@ def health_report(state, failures, now):
         state["fail_streak"] = state.get("fail_streak", 0) + 1
         if state["fail_streak"] >= FAIL_STREAK_ALERT and not state["fail_alerted"]:
             state["fail_alerted"] = True
-            return ("Bot gagal mengambil data pada %d siklus berurutan.\n\n"
-                    "Kegagalan terakhir:\n%s" % (
+            return ("Bot tidak bisa mengambil harga\n\n"
+                    "Sudah %d kali berturut-turut gagal, jadi harga yang kamu "
+                    "lihat di sini mungkin sudah tertinggal. Biasanya ini "
+                    "karena situs sumbernya sedang tidak bisa dibuka, dan "
+                    "pulih sendiri.\n\nPenyebab terakhir:\n%s" % (
                         state["fail_streak"],
                         "\n".join("- " + f for f in failures)))
         return None
     recovered = state.get("fail_alerted")
     state["fail_streak"] = 0
     state["fail_alerted"] = False
-    return "Pengambilan data normal kembali." if recovered else None
+    if not recovered:
+        return None
+    return "Harga sudah bisa diambil lagi. Semuanya normal."
 
 
 # --- satu putaran -----------------------------------------------------------
 
 def run(conn, failures=(), now=None, sender=None, state_path=STATE_PATH,
-        env_path=ENV_PATH, write_state=True):
+        env_path=ENV_PATH, write_state=True, photo_sender=None):
     """Evaluasi dan kirim. Kembalikan daftar baris status untuk dicetak.
 
-    sender(text) dipakai menggantikan Telegram pada pengujian dan --dry-run.
+    sender(text) dan photo_sender(png, caption) dipakai menggantikan Telegram
+    pada pengujian dan --dry-run. Tanpa photo_sender, ramalan dikirim sebagai
+    teks biasa.
     """
     now = now or datetime.now(timezone.utc)
     state = load_state(state_path)
@@ -370,6 +432,9 @@ def run(conn, failures=(), now=None, sender=None, state_path=STATE_PATH,
             sender = None
         else:
             sender = lambda text: send_telegram(text, token, chat_id)
+            if photo_sender is None:
+                photo_sender = (lambda png, caption:
+                                send_photo(png, caption, token, chat_id))
 
     health = health_report(state, list(failures), now)
     text, new_base, biggest, seeded = price_report(conn, state, now)
@@ -390,12 +455,16 @@ def run(conn, failures=(), now=None, sender=None, state_path=STATE_PATH,
         state["fail_alerted"] = False
         health = None
 
-    fc = None
+    fc, fc_png = None, None
     if forecast_due(state, now):
         try:
             fc = forecast.message(conn)
             if fc is None:
                 out.append("ramalan dilewati: riwayat belum cukup")
+            else:
+                fc_png = forecast.chart_png(conn)
+                if fc_png is None:
+                    out.append("grafik gagal dibuat, ramalan dikirim tanpa gambar")
         except Exception as e:
             # Ramalan gagal tidak boleh menjatuhkan notifikasi harga.
             out.append("ramalan GAGAL dihitung: %s" % e)
@@ -408,7 +477,13 @@ def run(conn, failures=(), now=None, sender=None, state_path=STATE_PATH,
             out.append("tidak terkirim (%s):\n%s" % (kind, body))
             continue
         try:
-            sender(body)
+            if kind == "ramalan" and fc_png and photo_sender:
+                caption, sisa = split_caption(body)
+                photo_sender(fc_png, caption)
+                if sisa:
+                    sender(sisa)
+            else:
+                sender(body)
             out.append("notifikasi %s terkirim" % kind)
             if kind == "harga":
                 state["series"].update(new_base)
@@ -443,8 +518,14 @@ def main(argv):
         print("pesan uji terkirim")
         return 0
     dry = "--dry-run" in argv
-    sender = (lambda text: print("--- akan dikirim ---\n%s\n---" % text)) if dry else None
-    for line in run(conn, sender=sender, write_state=not dry):
+    sender = photo = None
+    if dry:
+        sender = lambda text: print("--- teks ---\n%s\n---" % text)
+        photo = lambda png, caption: print(
+            "--- gambar %d byte, caption %d karakter ---\n%s\n---"
+            % (len(png), len(caption), caption))
+    for line in run(conn, sender=sender, photo_sender=photo,
+                    write_state=not dry):
         print(line)
     return 0
 

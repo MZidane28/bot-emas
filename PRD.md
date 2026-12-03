@@ -624,6 +624,19 @@ apa adanya, termasuk ketika model kalah dari baseline.
 
 Setiap pesan ramalan memuat penafian bahwa ini bukan saran keuangan.
 
+**Tambahan 3 Desember 2026: bahasa dan grafik.** Pembacanya bukan analis.
+Seluruh pesan Telegram ditulis tanpa istilah statistik, dan ramalan dikirim
+sebagai gambar PNG berisi grafik 60 hari terakhir dengan pita ramalannya.
+
+Prinsip terjemahannya: angka probabilitas dinyatakan sebagai frekuensi
+("8 dari 10 kali"), bukan persen, karena frekuensi lebih mudah dibayangkan
+orang yang tidak terbiasa. Kejujuran §9.7 tidak dikurangi, hanya diterjemahkan:
+pernyataan bahwa titik ramalan tidak punya daya prediksi tetap ada, berbunyi
+"tebakan arah kami tidak lebih baik daripada menebak acak".
+
+Aturan ini ditegakkan tes, bukan niat baik: `test_messages_are_free_of_technical_jargon`
+menolak daftar istilah tertentu di keempat jenis pesan.
+
 Berdasarkan literatur, **ekspektasi yang jujur adalah bahwa titik ramalan harian
 tidak akan punya daya prediksi yang berarti.** Yang berguna adalah rentang
 volatilitasnya. Sistem dirancang untuk melaporkan kenyataan itu, bukan

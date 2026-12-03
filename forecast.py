@@ -28,22 +28,36 @@ import json
 import math
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime
 
+import chart
 import evaluate
 import garch
 import store
 
 METRIC = "lm_pegadaian"      # target §9.1
-LABELS = {"lm_pegadaian": "Logam Mulia Pegadaian 1 gram",
-          "lm_antam": "Logam Mulia Antam 1 gram",
-          "pluang": "Emas Pluang 1 gram"}
+LABELS = {"lm_pegadaian": "emas 1 gram (Logam Mulia Pegadaian)",
+          "lm_antam": "emas 1 gram (Logam Mulia Antam)",
+          "pluang": "emas 1 gram (Pluang)"}
 HORIZONS = (1, 7)
+CHART_HORIZONS = tuple(range(1, 8))   # pita ramalan digambar per hari
+CHART_DAYS = 60                       # riwayat yang ditampilkan di grafik
 LEVELS = (0.80, 0.95)
 METHOD = "ewma"              # pemenang terukur; lihat BASELINE.md
 METHOD_LABEL = "EWMA(0,94) dengan koreksi rasio varians, kuantil normal"
 MIN_HISTORY = 60
 DISCLAIMER = "Ini bukan saran keuangan."
+BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+         "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+
+
+def tanggal(iso):
+    """'2026-12-03' -> '3 Des 2026'. Pembaca awam tidak membaca ISO."""
+    try:
+        d = datetime.strptime(str(iso), "%Y-%m-%d").date()
+    except ValueError:
+        return str(iso)
+    return "%d %s %d" % (d.day, BULAN[d.month - 1], d.year)
 
 
 def _rp(v):
@@ -102,52 +116,87 @@ def load_coverage(metric, path=None):
     return (per or None), data.get("dibuat")
 
 
+def _dari10(p):
+    """0,8214 -> '8,2 dari 10'. Persen membingungkan orang yang tidak terbiasa."""
+    return "%s dari 10" % _num(p * 10, 1)
+
+
+def chart_png(conn, metric=METRIC):
+    """Grafik PNG riwayat harga dengan pita ramalan. None bila data kurang."""
+    series = evaluate.load_series(conn, metric)
+    if len(series) < 10:
+        return None
+    f = forecast(conn, metric, horizons=CHART_HORIZONS)
+    if not f:
+        return None
+    bands = {h: f["horizons"][str(h)]["interval"] for h in CHART_HORIZONS}
+    tail = series[-CHART_DAYS:]
+    try:
+        return chart.price_chart([d for d, _ in tail], [v for _, v in tail],
+                                 bands)
+    except Exception:
+        # Grafik gagal tidak boleh menjatuhkan pesan ramalannya.
+        return None
+
+
 def message(conn, metric=METRIC, horizons=HORIZONS, levels=LEVELS):
-    """Pesan ramalan siap kirim. Kembalikan None bila data belum cukup."""
+    """Pesan ramalan dalam bahasa sehari-hari. None bila data belum cukup.
+
+    Ditulis untuk pembaca yang tidak mengenal istilah statistik. Tidak ada
+    kata "interval", "kuantil", "drift", "walk-forward" atau "p-value" di
+    sini; semuanya ada di BASELINE.md untuk yang mau memeriksa.
+    """
     f = forecast(conn, metric, horizons, levels)
     if not f:
         return None
     cov, cov_date = load_coverage(metric)
 
-    lines = ["Ramalan %s" % f["label"],
-             "Acuan %s pada %s." % (_rp(f["last_price"]), f["obs_date"]),
-             ""]
-    for h in horizons:
-        row = f["horizons"][str(h)]
-        lines.append("%d hari ke depan" % h)
-        lines.append("  titik %s" % _rp(row["titik"]))
-        for level in levels:
-            lo, hi = row["interval"][str(level)]
-            lines.append("  %s%%   %s .. %s"
-                         % (round(level * 100), _rp(lo), _rp(hi)))
-        lines.append("")
+    lo80_1, hi80_1 = f["horizons"]["1"]["interval"]["0.8"]
+    lo80_7, hi80_7 = f["horizons"]["7"]["interval"]["0.8"]
+    lo95_1, hi95_1 = f["horizons"]["1"]["interval"]["0.95"]
+    lo95_7, hi95_7 = f["horizons"]["7"]["interval"]["0.95"]
 
-    lines.append("Metode: titik = naif + drift; rentang = %s." % METHOD_LABEL)
+    lines = [
+        "Perkiraan harga %s" % f["label"],
+        "",
+        "Harga sekarang %s, data %s." % (_rp(f["last_price"]),
+                                        tanggal(f["obs_date"])),
+        "",
+        "Besok kemungkinan besar antara",
+        "%s sampai %s" % (_rp(lo80_1), _rp(hi80_1)),
+        "",
+        "Seminggu lagi kemungkinan besar antara",
+        "%s sampai %s" % (_rp(lo80_7), _rp(hi80_7)),
+        "",
+        'Yang kami sebut "kemungkinan besar" itu 8 dari 10 kali. Kalau mau '
+        "rentang yang lebih jarang meleset, 9,5 dari 10 kali: besok %s sampai "
+        "%s, seminggu %s sampai %s."
+        % (_rp(lo95_1), _rp(hi95_1), _rp(lo95_7), _rp(hi95_7)),
+    ]
+
     if cov:
-        parts = []
-        for level in levels:
-            for h in horizons:
-                v = cov.get("%s@%d" % (level, h))
-                if v is not None:
-                    parts.append("nominal %d%% h=%d hari tercapai %s%%"
-                                 % (round(level * 100), h, _num(v * 100)))
-        if parts:
-            lines.append("")
-            lines.append("Cakupan empiris walk-forward pada seri ini (diukur %s): %s."
-                         % (cov_date or "tanggal tidak dicatat", "; ".join(parts)))
+        c80_1, c80_7 = cov.get("0.8@1"), cov.get("0.8@7")
+        if c80_1 is not None and c80_7 is not None:
+            lines += ["",
+                      "Seberapa boleh dipercaya? Kami uji ulang ke harga "
+                      "lama: dari rentang \"8 dari 10\" itu, kenyataannya "
+                      "kena %s untuk besok dan %s untuk seminggu."
+                      % (_dari10(c80_1), _dari10(c80_7))]
     else:
-        lines.append("")
-        lines.append("Cakupan empiris belum diukur untuk seri ini. Jalankan"
-                     " `python3 evaluate.py --report`.")
+        lines += ["", "Ketepatan rentangnya belum diukur untuk harga ini."]
 
-    lines.append("")
-    lines.append("Titik ramalan harian emas tidak punya daya prediksi yang "
-                 "terbukti: pada uji walk-forward, naif+drift tidak "
-                 "mengalahkan naif di satu pun dari enam kombinasi "
-                 "seri-horizon, dengan p Diebold-Mariano terkecil 0,874. Yang "
-                 "berarti adalah lebar rentangnya, bukan angka tengahnya.")
-    lines.append("")
-    lines.append(DISCLAIMER)
+    lines += [
+        "",
+        "Yang TIDAK bisa kami lakukan: menebak harga akan naik atau turun. "
+        "Itu sudah kami uji, dan tebakan arah kami tidak lebih baik daripada "
+        "menebak acak. Jadi yang berguna dari pesan ini rentangnya, bukan "
+        "satu angka di tengahnya.",
+        "",
+        "Di grafik: garis biru harga yang sudah terjadi, titik merah hari "
+        "ini, hijau tua rentang 8 dari 10, hijau muda rentang 9,5 dari 10.",
+        "",
+        DISCLAIMER,
+    ]
     return "\n".join(lines)
 
 
