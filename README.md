@@ -11,12 +11,13 @@ gratis 2.000 menit per bulan sekitar hari ke-21.
 
 ## Status
 
-**M1 selesai** — pengambilan data, validasi, penyimpanan. Belum ada notifikasi.
+**M1 dan M2 selesai** — pengambilan data, validasi, penyimpanan, dan notifikasi
+Telegram. Belum ada ramalan harga.
 
 | Tahap | Isi | Status |
 |---|---|---|
 | M1 | Ambil data, validasi, SQLite | selesai |
-| M2 | Notifikasi Telegram, aturan kebisingan, health check | belum |
+| M2 | Notifikasi Telegram, aturan kebisingan, health check | selesai |
 | M3 | Pengumpulan riwayat berjalan, baseline naif dievaluasi | belum |
 | M4 | Model ramalan, laporan akurasi walk-forward | belum |
 
@@ -34,6 +35,18 @@ python3 collect.py --status
 
 ```bash
 python3 test_bot.py
+```
+
+Lihat notifikasi apa yang akan dikirim, tanpa mengirim dan tanpa mengubah patokan:
+
+```bash
+python3 notify.py --dry-run
+```
+
+Kirim satu pesan uji ke Telegram:
+
+```bash
+python3 notify.py --test
 ```
 
 Backfill riwayat, dijalankan sekali saja:
@@ -69,10 +82,12 @@ karena ia mengubah baris yang sudah ada.
 |---|---|
 | `sources.py` | Pengambilan dan penguraian dari gold-api.com, fxratesapi.com, harga-emas.org |
 | `store.py` | Skema SQLite dan pemeriksaan integritas |
-| `collect.py` | Satu siklus: ambil, validasi, simpan |
+| `collect.py` | Satu siklus: ambil, validasi, simpan, notifikasi |
+| `notify.py` | Notifikasi Telegram: ambang, cooldown, jam tenang, health check |
 | `backfill.py` | Tarik riwayat harian sejak 22 Februari 2023 |
 | `test_bot.py` | Pemeriksaan mandiri berbasis assert, termasuk parser terhadap HTML nyata |
 | `testdata/` | Salinan HTML nyata untuk menguji parser tanpa jaringan |
+| `data/notify_state.json` | Patokan harga terakhir dinotifikasi dan penghitung kegagalan. Di-commit, karena runner tidak punya memori antar siklus |
 | `data/observations.csv` | **Sumber kebenaran.** Teks yang hanya ditambah di akhir, di-commit ke git |
 | `gold.db` | Turunan untuk analisis manual. Diabaikan git; bangun dengan `python3 collect.py --rebuild-db` |
 
@@ -141,9 +156,53 @@ membaca alasannya.
    halaman Desember ada. Backfill menghitung tanggal dari kalender, bukan dari
    sitemap.
 
+10. **`git diff --quiet -- data/` tidak melihat file baru.** `data/notify_state.json`
+   lahir belum terlacak pada siklus pertama. Kalau penjaga commit-balik memakai
+   `git diff`, file itu terlewat, patokan harga disemai ulang tiap siklus, dan
+   notifikasi tidak pernah terkirim. Penjaganya memakai `git status --porcelain`.
+
+11. **Kurs yang ditampilkan harus dari sumber utama, bukan baris terbaru.**
+   Kedua sumber kurs disimpan dalam satu siklus, dan cadangan disimpan terakhir.
+   `ORDER BY ts_utc DESC` karena itu selalu memilih cadangan. `notify._rate`
+   memilih `fxratesapi` lebih dulu dan jatuh ke cadangan hanya bila utama kosong.
+
+12. **Seri harian berumur lebih dari satu hari ditandai basi,** jadi uji ambang
+   notifikasi tidak bisa memakai tanggal lampau: `notify` memang mengabaikan
+   baris basi. Pengujian ambang memakai seri tick (spot), yang tidak punya
+   `obs_date` sehingga tidak pernah basi.
+
+## Notifikasi
+
+Aturan yang berlaku (PRD §6):
+
+| Hal | Nilai | Alasan |
+|---|---|---|
+| Ambang | 0,5% | Keputusan pengguna |
+| Pembanding | harga **terakhir dinotifikasi** | Dibanding ke siklus sebelumnya, tren naik 0,1% berulang tidak pernah memicu apa pun walau totalnya 3%; dan harga yang bergetar di sekitar ambang mengirim terus-menerus |
+| Cooldown | 30 menit | Dilewati bila gerakan >2% |
+| Jam tenang | 22.00–06.00 WIB | Gerakan digabung ke notifikasi pertama setelahnya, karena patokan tidak diperbarui selama jam tenang |
+| Health check | 2 siklus gagal berurutan | Bot yang sepi ambigu: "harga stabil" tidak bisa dibedakan dari "bot mati tiga hari lalu" |
+
+Seri yang dipantau: harga Logam Mulia Pegadaian 1 gram (rupiah, berubah sekali
+sehari) dan spot XAU/USD (berubah tiap siklus). Pesan untuk spot menyertakan
+nilai setara rupiah per gram pada kurs saat itu, dan menyatakan bahwa angka itu
+belum termasuk premium batangan.
+
+Baris yang `raw_ok=0` atau `stale_flag=1` tidak pernah memicu notifikasi. Nilai
+sampah dan kolom yang berhenti diperbarui tidak boleh terbaca sebagai harga
+sekarang.
+
+Pada pemasangan pertama, patokan disemai tanpa mengirim apa pun. Tanpa itu,
+siklus pertama akan mengirim notifikasi untuk "perubahan" dari ketiadaan.
+
 ## Rahasia
 
-`TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` belum dipakai sampai M2. Nanti
-disimpan sebagai GitHub Actions Secrets, dan untuk pengembangan lokal di `.env`
-yang sudah masuk `.gitignore`. Token bot yang bocor memungkinkan orang lain
-mengirim pesan sebagai bot ini, jadi token tidak boleh masuk kode atau log.
+`TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` disimpan sebagai GitHub Actions
+Secrets, dan untuk pengembangan lokal di `.env` yang sudah masuk `.gitignore`.
+Token bot yang bocor memungkinkan orang lain mengirim pesan sebagai bot ini,
+jadi token tidak boleh masuk kode atau log. URL API Telegram memuat token di
+dalam path-nya, jadi `notify.py` tidak pernah memasukkan URL ke pesan galat;
+`test_notify_error_never_leaks_token` menjaga itu.
+
+Tanpa kedua rahasia itu bot tetap mengumpulkan data dan mencetak baris
+`notifikasi mati: ...` setiap siklus.

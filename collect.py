@@ -4,7 +4,7 @@
 Data tersimpan di data/observations.csv. gold.db hanya turunan untuk analisis
 manual dan tidak masuk git; lihat store.py untuk alasannya.
 
-Belum ada notifikasi apa pun di tahap ini; itu M2.
+Notifikasi Telegram ditangani notify.py (PRD §6).
 
 Pemakaian:
     python3 collect.py              # spot + kurs, plus harga LM sekali sehari
@@ -13,6 +13,7 @@ Pemakaian:
     python3 collect.py --status     # ringkasan isi basis data
     python3 collect.py --revalidate # hitung ulang validasi seluruh baris harian
     python3 collect.py --rebuild-db # bangun gold.db dari CSV untuk analisis manual
+    python3 collect.py --no-notify  # ambil data tanpa mengirim notifikasi
 """
 
 import sys
@@ -24,6 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 # jadi memanggil lebih sering tidak memberi data baru.
 RATE_MIN_INTERVAL = timedelta(minutes=55)
 
+import notify
 import sources
 import store
 
@@ -178,6 +180,12 @@ def main(argv):
         print("ok   :", n)
     for f in failures:
         print("GAGAL:", f)
+
+    # Notifikasi dijalankan walau ada kegagalan: kegagalan berurutan justru
+    # yang memicu notifikasi kesehatan (PRD §6.3).
+    if "--no-notify" not in argv:
+        for line in notify.run(conn, failures=failures):
+            print("notif:", line)
     # Keluar bukan-nol bila semuanya gagal, supaya runner menandai siklus ini.
     return 1 if failures and not notes else 0
 

@@ -257,8 +257,47 @@ stabil" dari "bot mati tiga hari lalu". Kegagalan harus terdengar.
 
 ### 6.4 Isi pesan
 
-Setiap notifikasi harga memuat: harga Antam jual, harga buyback, perubahan
-nominal dan persentase, waktu pengamatan, nama sumber, dan umur data kurs.
+Setiap notifikasi harga memuat: harga sekarang, patokan yang dibandingkan dan
+kapan patokan itu disetel, perubahan nominal dan persentase, waktu pengamatan,
+nama sumber, dan umur data kurs.
+
+**Koreksi terhadap rancangan awal.** Versi pertama bagian ini menyebut "harga
+Antam jual dan harga buyback". Keduanya tidak tersedia:
+
+- Sumber kanonik berpindah ke kolom Logam Mulia **Pegadaian** di
+  harga-emas.org, bukan Antam, karena kolom Antam di situs itu berhenti
+  diperbarui pada 23 Oktober 2026 (§5.3).
+- Situs itu tidak menerbitkan harga buyback, jadi buyback tidak dapat
+  dinotifikasi tanpa sumber tambahan.
+
+### 6.5 Seri yang dipantau
+
+| Seri | Satuan | Frekuensi perubahan |
+|---|---|---|
+| `lm_pegadaian` 1 gram | rupiah | sekali sehari |
+| `spot_xauusd` | USD per troy ounce | tiap siklus |
+
+Harga fisik saja tidak cukup: ia hanya berubah sekali sehari, sehingga
+notifikasi "realtime" yang diminta pengguna tidak akan pernah terjadi di antara
+pembaruan harian. Spot memberi pergerakan intraday, dan karena premium batangan
+bersifat kira-kira perkalian tetap, persentase gerakan spot mendekati
+persentase gerakan harga fisik keesokan harinya.
+
+Pesan spot menyertakan nilai setara rupiah per gram pada kurs saat itu, dengan
+pernyataan eksplisit bahwa angka itu **belum termasuk premium batangan**
+(+5,5% untuk 1 kg, +8,8% untuk 1 gram menurut pengukuran di §5.3). Tanpa
+pernyataan itu angka tersebut akan disalahartikan sebagai harga beli.
+
+### 6.6 Penyimpanan patokan
+
+Patokan dan penghitung kegagalan disimpan di `data/notify_state.json` dan ikut
+di-commit. Runner GitHub Actions tidak punya memori antar siklus: tanpa file
+yang persisten, patokan akan disemai ulang tiap siklus dan notifikasi tidak
+pernah terkirim.
+
+Baris dengan `raw_ok=0` atau `stale_flag=1` tidak pernah dipakai sebagai harga
+sekarang (§7), sehingga nilai sampah dan kolom yang berhenti diperbarui tidak
+dapat memicu notifikasi.
 
 ## 7. Integritas data
 

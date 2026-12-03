@@ -32,23 +32,27 @@ jobs:
 
       # Tidak ada langkah install: bot ini hanya memakai standard library.
       - name: Ambil data
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python3 collect.py
 
       - name: Ringkasan
-        run: python3 collect.py --status
+        run: python3 collect.py --status --no-notify
 
       - name: Simpan data kembali ke repo
         run: |
-          if git diff --quiet -- data/observations.csv; then
+          if [ -z "$(git status --porcelain -- data/)" ]; then
             echo "tidak ada data baru"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/observations.csv
+          git add -A data/
           git commit -m "data: siklus $(date -u +%Y-%m-%dT%H:%MZ)"
           # Siklus lain mungkin sudah menambah commit; rebase lalu dorong.
           # CSV hanya ditambah di akhir, jadi rebase jarang bentrok, dan kalau
-          # bentrok pun cukup menggabungkan baris.
+          # bentrok pun cukup menggabungkan baris. notify_state.json bisa
+          # bentrok, tapi concurrency di atas mencegah dua siklus serempak.
           git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"

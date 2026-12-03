@@ -9,8 +9,10 @@ produksi gagal, jadi tes ini menjaga logika parsing, bukan kesehatan situs.
 import io
 import os
 import sys
-from datetime import date, timedelta
+import tempfile
+from datetime import date, datetime, timedelta, timezone
 
+import notify
 import sources
 import store
 
@@ -293,6 +295,257 @@ def test_stale_column_survives_revalidate():
     row = conn.execute(
         "SELECT stale_flag, note FROM observations WHERE metric='lm_antam'").fetchone()
     assert row[0] == 1 and "KOLOM BASI" in row[1], row
+
+
+# --- notifikasi (PRD §6) ----------------------------------------------------
+
+class _Sink:
+    """Pengganti pengirim Telegram. Tidak ada jaringan yang disentuh."""
+
+    def __init__(self, fail=False):
+        self.sent = []
+        self.fail = fail
+
+    def __call__(self, text):
+        if self.fail:
+            raise notify.NotifyError("uji: pengiriman gagal")
+        self.sent.append(text)
+
+
+def _state_path():
+    return os.path.join(tempfile.mkdtemp(), "notify_state.json")
+
+
+def _at(hour_wib, day=None):
+    """Waktu UTC yang jatuh pada jam tertentu WIB pada hari ini."""
+    d = day or date.today()
+    return datetime(d.year, d.month, d.day, hour_wib, 0,
+                    tzinfo=notify.WIB).astimezone(timezone.utc)
+
+
+def _seed_price(conn, value, day_offset=0, metric="lm_pegadaian"):
+    d = (date.today() + timedelta(days=day_offset)).strftime("%Y-%m-%d")
+    store.save(conn, [sources.Obs("%sT00:00:00+00:00" % d, d, "harga-emas.org",
+                                  metric, 1.0, value, "IDR", None)],
+               csv_path=None)
+
+
+_tick = [0]
+
+
+def _seed_spot(conn, value):
+    """Tambah satu tick spot. Seri tick tidak punya obs_date, jadi tidak basi."""
+    _tick[0] += 1
+    ts = (datetime.now(timezone.utc).replace(microsecond=0)
+          + timedelta(seconds=_tick[0])).isoformat()
+    store.save(conn, [sources.Obs(ts, None, "gold-api", "spot_xauusd", None,
+                                  value, "USD", None)], csv_path=None)
+
+
+def _seed_rate(conn, value=18400.0):
+    store.save(conn, [sources.Obs(
+        datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        None, "fxratesapi", "usdidr", None, value, "IDR", None)], csv_path=None)
+
+
+def test_notify_quiet_hours_window():
+    # 22.00-06.00 WIB. Batasnya: 22.00 tenang, 06.00 sudah tidak.
+    assert notify.in_quiet_hours(_at(22))
+    assert notify.in_quiet_hours(_at(23))
+    assert notify.in_quiet_hours(_at(3))
+    assert not notify.in_quiet_hours(_at(6))
+    assert not notify.in_quiet_hours(_at(10))
+    assert not notify.in_quiet_hours(_at(21))
+
+
+def test_notify_first_run_seeds_without_sending():
+    # Pemasangan pertama tidak boleh langsung mengirim: belum ada patokan.
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_price(conn, 2000000.0)
+    _seed_rate(conn)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    assert sink.sent == [], sink.sent
+    st = notify.load_state(path)
+    assert st["series"]["lm_pegadaian:1.0"]["value"] == 2000000.0, st
+
+
+def test_notify_sends_above_threshold_only():
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_spot(conn, 1000.0)
+    _seed_rate(conn)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)   # semai
+
+    _seed_spot(conn, 1004.0)                # +0,40%, di bawah ambang
+    notify.run(conn, sender=sink, now=_at(11), state_path=path)
+    assert sink.sent == [], sink.sent
+
+    _seed_spot(conn, 1008.0)                # +0,80% dari patokan
+    notify.run(conn, sender=sink, now=_at(12), state_path=path)
+    assert len(sink.sent) == 1, sink.sent
+    assert "0,80%" in sink.sent[0], sink.sent[0]
+
+
+def test_notify_compares_to_last_notified_not_last_cycle():
+    # Tiga langkah 0,2% tidak pernah melewati ambang bila dibandingkan ke
+    # siklus sebelumnya, tetapi totalnya 0,6% terhadap patokan. PRD §6.1.
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_spot(conn, 1000.0)
+    _seed_rate(conn)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, sender=sink, now=_at(9), state_path=path)
+    for i, v in enumerate((1002.0, 1004.0, 1006.0)):
+        _seed_spot(conn, v)
+        notify.run(conn, sender=sink, now=_at(10 + i), state_path=path)
+    assert len(sink.sent) == 1, sink.sent
+    assert "0,60%" in sink.sent[0], sink.sent[0]
+
+
+def test_notify_cooldown_holds_small_move_not_large():
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_spot(conn, 1000.0)
+    _seed_rate(conn)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+
+    _seed_spot(conn, 1010.0)                # +1,0%
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    assert len(sink.sent) == 1
+
+    # 10 menit kemudian, gerakan ~1% lagi: tertahan cooldown 30 menit.
+    _seed_spot(conn, 1020.0)
+    later = _at(10) + timedelta(minutes=10)
+    notify.run(conn, sender=sink, now=later, state_path=path)
+    assert len(sink.sent) == 1, sink.sent
+
+    # Gerakan >2% melewati cooldown.
+    _seed_spot(conn, 1045.0)                # +3,5% dari patokan 1.010
+    notify.run(conn, sender=sink, now=later, state_path=path)
+    assert len(sink.sent) == 2, sink.sent
+
+
+def test_notify_quiet_hours_merges_movement():
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_spot(conn, 1000.0)
+    _seed_rate(conn)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, sender=sink, now=_at(20), state_path=path)
+
+    _seed_spot(conn, 1008.0)                # +0,8% saat jam tenang
+    notify.run(conn, sender=sink, now=_at(23), state_path=path)
+    assert sink.sent == [], sink.sent
+    # Patokan harus tetap di nilai lama, bukan diperbarui diam-diam.
+    assert notify.load_state(path)["series"]["spot_xauusd:None"]["value"] == 1000.0
+
+    _seed_spot(conn, 1012.0)                # pagi: total +1,2% dari patokan
+    notify.run(conn, sender=sink, now=_at(7), state_path=path)
+    assert len(sink.sent) == 1, sink.sent
+    assert "1,20%" in sink.sent[0], sink.sent[0]
+
+
+def test_notify_health_after_two_consecutive_failures():
+    conn = store.connect(":memory:", csv_path=None)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, failures=["spot: HTTP 503"], sender=sink,
+               now=_at(10), state_path=path)
+    assert sink.sent == [], sink.sent        # satu kegagalan belum cukup
+    notify.run(conn, failures=["spot: HTTP 503"], sender=sink,
+               now=_at(10), state_path=path)
+    assert len(sink.sent) == 1, sink.sent
+    assert "2 siklus" in sink.sent[0], sink.sent[0]
+    # Tidak diulang tiap siklus selama masih gagal.
+    notify.run(conn, failures=["spot: HTTP 503"], sender=sink,
+               now=_at(10), state_path=path)
+    assert len(sink.sent) == 1, sink.sent
+
+
+def test_notify_health_reports_recovery():
+    conn = store.connect(":memory:", csv_path=None)
+    sink, path = _Sink(), _state_path()
+    for _ in range(2):
+        notify.run(conn, failures=["kurs: HTTP 500"], sender=sink,
+                   now=_at(10), state_path=path)
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    assert len(sink.sent) == 2, sink.sent
+    assert "normal kembali" in sink.sent[1], sink.sent[1]
+    # Pemulihan dilaporkan sekali saja.
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    assert len(sink.sent) == 2, sink.sent
+
+
+def test_notify_health_held_in_quiet_hours_then_sent():
+    conn = store.connect(":memory:", csv_path=None)
+    sink, path = _Sink(), _state_path()
+    for _ in range(2):
+        notify.run(conn, failures=["spot: HTTP 503"], sender=sink,
+                   now=_at(23), state_path=path)
+    assert sink.sent == [], sink.sent
+    notify.run(conn, failures=["spot: HTTP 503"], sender=sink,
+               now=_at(7), state_path=path)
+    assert len(sink.sent) == 1, sink.sent
+
+
+def test_notify_ignores_broken_and_stale_rows():
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_price(conn, 1000000.0, -1)
+    _seed_rate(conn)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    # Nilai sampah: raw_ok=0, jadi tidak boleh dipakai sebagai harga sekarang.
+    _seed_price(conn, 1.0, 0)
+    notify.run(conn, sender=sink, now=_at(11), state_path=path)
+    assert sink.sent == [], sink.sent
+
+
+def test_notify_message_has_fields_prd_requires():
+    # PRD §6.4: harga, perubahan nominal dan persen, waktu pengamatan, nama
+    # sumber, dan umur data kurs.
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_price(conn, 2000000.0, -1)
+    _seed_rate(conn, 18400.0)
+    sink, path = _Sink(), _state_path()
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    _seed_price(conn, 2020000.0, 0)
+    notify.run(conn, sender=sink, now=_at(11), state_path=path)
+    msg = sink.sent[0]
+    for want in ("Rp2.020.000", "+Rp20.000", "+1,00%", "harga-emas.org",
+                 "Kurs USD/IDR", "18.400,00", "fxratesapi", "umur",
+                 date.today().strftime("%Y-%m-%d")):
+        assert want in msg, (want, msg)
+
+
+def test_notify_baseline_kept_when_send_fails():
+    # Kirim gagal -> patokan tidak boleh maju, supaya siklus berikutnya
+    # mencoba lagi dan notifikasi tidak hilang.
+    conn = store.connect(":memory:", csv_path=None)
+    _seed_price(conn, 1000000.0, -1)
+    _seed_rate(conn)
+    path = _state_path()
+    notify.run(conn, sender=_Sink(), now=_at(10), state_path=path)
+    _seed_price(conn, 1010000.0, 0)
+    notify.run(conn, sender=_Sink(fail=True), now=_at(11), state_path=path)
+    assert notify.load_state(path)["series"]["lm_pegadaian:1.0"]["value"] == 1000000.0
+    ok = _Sink()
+    notify.run(conn, sender=ok, now=_at(12), state_path=path)
+    assert len(ok.sent) == 1, ok.sent
+
+
+def test_notify_number_format_is_indonesian():
+    assert notify._num(1234567.0) == "1.234.567"
+    assert notify._num(3651.239, 2) == "3.651,24"
+    assert notify._signed(-22.1, 2) == "-22,10"
+    assert notify._rp(2345000.0) == "Rp2.345.000"
+
+
+def test_notify_error_never_leaks_token():
+    # URL Telegram memuat token. Pesan galat tidak boleh memuatnya.
+    try:
+        notify.send_telegram("x", "123456:RAHASIA", "1", timeout=1)
+    except notify.NotifyError as e:
+        assert "RAHASIA" not in str(e), str(e)
+    except Exception as e:
+        assert "RAHASIA" not in str(e), str(e)
 
 
 def main():
