@@ -516,7 +516,7 @@ def test_notify_message_has_fields_prd_requires():
     notify.run(conn, sender=sink, now=_at(11), state_path=path)
     msg = sink.sent[0]
     for want in ("Rp2.020.000", "Rp20.000", "1,00%", "Rp2.000.000",
-                 "harga-emas.org", "Kurs dolar", "Rp18.400", "Naik",
+                 "harga-emas.org", "Kurs dolar", "Rp18.400", "naik",
                  forecast.tanggal(date.today().strftime("%Y-%m-%d"))):
         assert want in msg, (want, msg)
 
@@ -942,9 +942,9 @@ def test_forecast_message_states_disclaimer_and_method():
     msg = forecast.message(_forecast_conn())
     assert msg, "pesan kosong"
     assert forecast.DISCLAIMER in msg, msg
-    for want in ("Besok kemungkinan besar antara",
-                 "Seminggu lagi kemungkinan besar antara",
-                 "8 dari 10", "9,5 dari 10",
+    for want in ("<b>Besok</b>", "<b>Seminggu lagi</b>",
+                 "kemungkinan besar", "lebih aman",
+                 "8 dari 10 kali", "9,5 dari 10 kali",
                  "tidak lebih baik daripada menebak acak",
                  "garis biru", "titik merah"):
         assert want in msg, (want, msg)
@@ -1101,6 +1101,90 @@ def test_chart_png_from_real_pipeline():
     png = forecast.chart_png(_forecast_conn())
     assert png and png[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(png) > 1000, len(png)
+
+
+# --- tipografi HTML Telegram ------------------------------------------------
+
+ALLOWED_TAGS = {"b", "i", "u", "s", "code", "pre"}
+
+
+def _check_html(msg, label):
+    """Tag harus dikenal dan berpasangan, dan '<' lain harus sudah di-escape.
+
+    Telegram menolak SELURUH pesan dengan "can't parse entities" bila ada satu
+    tag rusak. Itu berarti notifikasi hilang, bukan sekadar jelek.
+    """
+    import re as _re
+    stack = []
+    for m in _re.finditer(r"<(/?)([a-zA-Z]+)>", msg):
+        closing, tag = m.group(1), m.group(2).lower()
+        assert tag in ALLOWED_TAGS, "%s: tag asing <%s>" % (label, tag)
+        if closing:
+            assert stack and stack[-1] == tag, \
+                "%s: </%s> tanpa pembuka" % (label, tag)
+            stack.pop()
+        else:
+            stack.append(tag)
+    assert not stack, "%s: tag belum ditutup: %s" % (label, stack)
+    # Setiap '<' yang bukan awal tag yang sah harus sudah menjadi &lt;
+    for m in _re.finditer(r"<", msg):
+        rest = msg[m.start():]
+        assert _re.match(r"</?[a-zA-Z]+>", rest), \
+            "%s: '<' mentah di %r" % (label, rest[:40])
+
+
+def test_all_messages_are_valid_telegram_html():
+    conn = _forecast_conn()
+    _check_html(forecast.message(conn), "pesan ramalan")
+
+    sink, path = _Sink(), _state_path()
+    _seed_spot(conn, 1000.0)
+    _seed_rate(conn)
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    _seed_spot(conn, 1020.0)
+    notify.run(conn, sender=sink, now=_at(12), state_path=path)
+    harga = [m for m in sink.sent if "Harga emas" in m]
+    assert harga, sink.sent
+    _check_html(harga[0], "pesan harga")
+
+    st = notify.load_state(path)
+    for _ in range(2):
+        sakit = notify.health_report(st, ["spot: <urlopen error A & B>"], _at(10))
+    _check_html(sakit, "pesan kesehatan")
+    _check_html(notify.health_report(st, [], _at(10)), "pesan pulih")
+
+
+def test_failure_text_is_escaped_not_injected():
+    # Teks kegagalan berasal dari pesan galat, bukan dari kita. Bentuk
+    # "<urlopen error ...>" akan dibaca Telegram sebagai tag dan menjatuhkan
+    # seluruh pesan.
+    st = notify.load_state(_state_path())
+    for _ in range(2):
+        msg = notify.health_report(
+            st, ["spot: <urlopen error [Errno 8] A & B>"], _at(10))
+    assert "&lt;urlopen error [Errno 8] A &amp; B&gt;" in msg, msg
+    assert "<urlopen" not in msg, msg
+    _check_html(msg, "kesehatan dengan teks berbahaya")
+
+
+def test_strip_tags_recovers_plain_text():
+    # Jaring pengaman: kalau Telegram menolak HTML-nya, pesan tetap harus
+    # sampai sebagai teks biasa, bukan hilang.
+    assert notify.strip_tags("<b>Halo</b> &amp; dunia") == "Halo & dunia"
+    msg = forecast.message(_forecast_conn())
+    plain = notify.strip_tags(msg)
+    assert "<" not in plain and "&amp;" not in plain, plain[:200]
+    assert forecast.DISCLAIMER in plain, plain[-120:]
+
+
+def test_split_caption_counts_visible_length_not_markup():
+    # Telegram menghitung panjang setelah tag diurai. Memakai panjang mentah
+    # akan memotong pesan yang sebenarnya muat.
+    teks = "<b>%s</b>" % ("a" * 900)
+    assert len(teks) > 900
+    cap, sisa = notify.split_caption(teks, limit=1000)
+    assert sisa == "", "panjang mentah %d dihitung, bukan yang tampak" % len(teks)
+    assert cap == teks
 
 
 def main():

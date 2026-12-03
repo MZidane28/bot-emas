@@ -157,45 +157,47 @@ def message(conn, metric=METRIC, horizons=HORIZONS, levels=LEVELS):
     lo95_7, hi95_7 = f["horizons"]["7"]["interval"]["0.95"]
 
     lines = [
-        "Perkiraan harga %s" % f["label"],
+        "\U0001F52E <b>Perkiraan harga %s</b>" % f["label"],
         "",
-        "Harga sekarang %s, data %s." % (_rp(f["last_price"]),
-                                        tanggal(f["obs_date"])),
+        "Harga sekarang <b>%s</b>" % _rp(f["last_price"]),
+        "<i>data %s</i>" % tanggal(f["obs_date"]),
         "",
-        "Besok kemungkinan besar antara",
-        "%s sampai %s" % (_rp(lo80_1), _rp(hi80_1)),
+        "<b>Besok</b>",
+        "\u2022 kemungkinan besar <b>%s \u2013 %s</b>" % (_rp(lo80_1), _rp(hi80_1)),
+        "\u2022 lebih aman %s \u2013 %s" % (_rp(lo95_1), _rp(hi95_1)),
         "",
-        "Seminggu lagi kemungkinan besar antara",
-        "%s sampai %s" % (_rp(lo80_7), _rp(hi80_7)),
+        "<b>Seminggu lagi</b>",
+        "\u2022 kemungkinan besar <b>%s \u2013 %s</b>" % (_rp(lo80_7), _rp(hi80_7)),
+        "\u2022 lebih aman %s \u2013 %s" % (_rp(lo95_7), _rp(hi95_7)),
         "",
-        'Yang kami sebut "kemungkinan besar" itu 8 dari 10 kali. Kalau mau '
-        "rentang yang lebih jarang meleset, 9,5 dari 10 kali: besok %s sampai "
-        "%s, seminggu %s sampai %s."
-        % (_rp(lo95_1), _rp(hi95_1), _rp(lo95_7), _rp(hi95_7)),
+        "<b>Apa artinya</b>",
+        "\u2022 <i>kemungkinan besar</i> = 8 dari 10 kali",
+        "\u2022 <i>lebih aman</i> = 9,5 dari 10 kali",
     ]
 
     if cov:
         c80_1, c80_7 = cov.get("0.8@1"), cov.get("0.8@7")
         if c80_1 is not None and c80_7 is not None:
-            lines += ["",
-                      "Seberapa boleh dipercaya? Kami uji ulang ke harga "
-                      "lama: dari rentang \"8 dari 10\" itu, kenyataannya "
-                      "kena %s untuk besok dan %s untuk seminggu."
-                      % (_dari10(c80_1), _dari10(c80_7))]
+            lines.append("\u2022 diuji ke harga lama, rentang <i>kemungkinan "
+                         "besar</i> kena <b>%s</b> untuk besok dan <b>%s</b> "
+                         "untuk seminggu" % (_dari10(c80_1), _dari10(c80_7)))
     else:
-        lines += ["", "Ketepatan rentangnya belum diukur untuk harga ini."]
+        lines.append("\u2022 ketepatan rentangnya belum diukur")
 
     lines += [
         "",
-        "Yang TIDAK bisa kami lakukan: menebak harga akan naik atau turun. "
-        "Itu sudah kami uji, dan tebakan arah kami tidak lebih baik daripada "
-        "menebak acak. Jadi yang berguna dari pesan ini rentangnya, bukan "
-        "satu angka di tengahnya.",
+        "<b>Yang tidak bisa kami lakukan</b>",
+        "\u2022 menebak harga akan naik atau turun \u2014 sudah kami uji, dan "
+        "tebakan arah kami tidak lebih baik daripada menebak acak",
+        "\u2022 jadi yang berguna rentangnya, bukan angka di tengahnya",
         "",
-        "Di grafik: garis biru harga yang sudah terjadi, titik merah hari "
-        "ini, hijau tua rentang 8 dari 10, hijau muda rentang 9,5 dari 10.",
+        "<b>Membaca grafik</b>",
+        "\u2022 garis biru \u2014 harga yang sudah terjadi",
+        "\u2022 titik merah \u2014 hari ini",
+        "\u2022 hijau tua \u2014 rentang 8 dari 10",
+        "\u2022 hijau muda \u2014 rentang 9,5 dari 10",
         "",
-        DISCLAIMER,
+        "<i>%s</i>" % DISCLAIMER,
     ]
     return "\n".join(lines)
 

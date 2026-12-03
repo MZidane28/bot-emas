@@ -25,8 +25,10 @@ Pemakaian:
     python3 notify.py             # evaluasi dan kirim bila perlu
 """
 
+import html
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -142,6 +144,25 @@ def config(env_path=ENV_PATH):
 # --- pengiriman -------------------------------------------------------------
 
 CAPTION_LIMIT = 1024          # batas caption Telegram
+PARSE_MODE = "HTML"           # <b>, <i>, <code>. Lebih aman daripada
+                              # MarkdownV2, yang mewajibkan meng-escape
+                              # belasan karakter biasa termasuk titik dan
+                              # tanda hubung yang banyak ada di harga.
+
+
+def esc(s):
+    """Escape untuk HTML Telegram.
+
+    WAJIB untuk setiap nilai yang tidak kita tulis sendiri: nama sumber, dan
+    terutama teks kegagalan, yang kerap berbentuk "<urlopen error ...>" dan
+    akan membuat Telegram menolak seluruh pesan dengan "can't parse entities".
+    """
+    return html.escape(str(s), quote=False)
+
+
+def strip_tags(s):
+    """Buang tag HTML, untuk cadangan teks biasa."""
+    return html.unescape(re.sub(r"<[^>]+>", "", s))
 
 
 def _post(url_path, body, content_type, token, timeout):
@@ -176,6 +197,31 @@ def send_photo(png, caption, token, chat_id, timeout=API_TIMEOUT):
     boundary = "BotEmas" + os.urandom(16).hex()
     parts = []
     for name, val in (("chat_id", str(chat_id)),
+                      ("caption", caption[:CAPTION_LIMIT]),
+                      ("parse_mode", PARSE_MODE)):
+        parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n'
+                      '\r\n%s\r\n' % (boundary, name, val)).encode("utf-8"))
+    parts.append(('--%s\r\nContent-Disposition: form-data; name="photo";'
+                  ' filename="grafik.png"\r\nContent-Type: image/png\r\n\r\n'
+                  % boundary).encode("utf-8"))
+    parts.append(bytes(png))
+    parts.append(("\r\n--%s--\r\n" % boundary).encode("utf-8"))
+    try:
+        return _post("sendPhoto", b"".join(parts),
+                     "multipart/form-data; boundary=%s" % boundary,
+                     token, timeout)
+    except NotifyError as e:
+        if "parse entities" not in str(e):
+            raise
+        # Pesan yang HTML-nya rusak tetap harus sampai, walau tanpa tebal.
+        return send_photo_plain(png, strip_tags(caption), token, chat_id,
+                                timeout)
+
+
+def send_photo_plain(png, caption, token, chat_id, timeout=API_TIMEOUT):
+    boundary = "BotEmas" + os.urandom(16).hex()
+    parts = []
+    for name, val in (("chat_id", str(chat_id)),
                       ("caption", caption[:CAPTION_LIMIT])):
         parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n'
                       '\r\n%s\r\n' % (boundary, name, val)).encode("utf-8"))
@@ -188,14 +234,21 @@ def send_photo(png, caption, token, chat_id, timeout=API_TIMEOUT):
                  "multipart/form-data; boundary=%s" % boundary, token, timeout)
 
 
-def send_telegram(text, token, chat_id, timeout=API_TIMEOUT):
-    data = urllib.parse.urlencode({
-        "chat_id": chat_id,
-        "text": text,
-        "disable_web_page_preview": "true",
-    }).encode("utf-8")
-    return _post("sendMessage", data,
-                 "application/x-www-form-urlencoded", token, timeout)
+def send_telegram(text, token, chat_id, timeout=API_TIMEOUT, parse=True):
+    fields = {"chat_id": chat_id, "text": text,
+              "disable_web_page_preview": "true"}
+    if parse:
+        fields["parse_mode"] = PARSE_MODE
+    data = urllib.parse.urlencode(fields).encode("utf-8")
+    try:
+        return _post("sendMessage", data,
+                     "application/x-www-form-urlencoded", token, timeout)
+    except NotifyError as e:
+        if not parse or "parse entities" not in str(e):
+            raise
+        # Pesan yang HTML-nya rusak tetap harus sampai, walau tanpa tebal.
+        return send_telegram(strip_tags(text), token, chat_id, timeout,
+                             parse=False)
 
 
 # --- state ------------------------------------------------------------------
@@ -237,16 +290,25 @@ def in_quiet_hours(now):
 def split_caption(text, limit=CAPTION_LIMIT):
     """(caption, sisa). Dipotong di batas paragraf, bukan di tengah kata.
 
-    Caption Telegram dibatasi 1.024 karakter. Pesan ramalan sekarang 968, jadi
-    muat, tetapi harga emas akan bertambah digit suatu saat dan pemotongan
-    diam-diam akan memakan penafiannya.
+    Caption Telegram dibatasi 1.024 karakter yang tampak. Pesan ramalan
+    sekarang 858, jadi muat, tetapi harga emas akan bertambah digit suatu saat
+    dan pemotongan diam-diam akan memakan penafiannya.
     """
-    if len(text) <= limit:
+    # Telegram menghitung panjang SETELAH tag diurai, bukan panjang mentah.
+    # Memakai panjang mentah akan memotong pesan yang sebenarnya muat.
+    if len(strip_tags(text)) <= limit:
         return text, ""
-    cut = text.rfind("\n\n", 0, limit)
-    if cut <= 0:
-        cut = limit
-    return text[:cut].rstrip(), text[cut:].lstrip()
+    paras = text.split("\n\n")
+    out, used = [], 0
+    for i, p in enumerate(paras):
+        add = len(strip_tags(p)) + (2 if out else 0)
+        if out and used + add > limit:
+            return "\n\n".join(out), "\n\n".join(paras[i:])
+        out.append(p)
+        used += add
+    # Satu paragraf saja sudah melewati batas: potong keras, tidak ada
+    # batas paragraf yang bisa dipakai.
+    return text[:limit], text[limit:]
 
 
 def forecast_due(state, now):
@@ -348,39 +410,41 @@ def price_report(conn, state, now):
 
     rate = _rate(conn)
     naik = biggest > 0
-    lines = ["Harga emas %s" % ("naik" if naik else "turun"), ""]
+    lines = ["%s <b>Harga emas %s</b>" % ("\U0001F4C8" if naik else "\U0001F4C9",
+                                          "naik" if naik else "turun"), ""]
 
     for (label, currency, value, prev, change, pct,
          ts_utc, obs_date, source, base) in moved:
-        kata = "Naik" if change > 0 else "Turun"
+        kata = "naik" if change > 0 else "turun"
         if currency == "IDR":
-            lines.append(label)
-            lines.append("Sekarang %s" % _rp(value))
-            lines.append("%s %s atau %s%% dari %s, harga yang terakhir kami "
-                         "kabarkan %s."
-                         % (kata, _rp(abs(change)), _num(abs(pct) * 100, 2),
-                            _rp(prev), _wib(base.get("at"))))
-            lines.append("Data harga %s dari %s."
+            lines.append("<b>%s</b>" % esc(label))
+            lines.append("\u2022 sekarang <b>%s</b>" % _rp(value))
+            lines.append("\u2022 %s <b>%s</b> (%s%%) dari %s"
+                         % (kata, _rp(abs(change)),
+                            _num(abs(pct) * 100, 2), _rp(prev)))
+            lines.append("\u2022 harga itu terakhir kami kabarkan %s"
+                         % _wib(base.get("at")))
+            lines.append("\u2022 data harga %s, <i>%s</i>"
                          % (forecast.tanggal(obs_date) if obs_date
-                            else _wib(ts_utc), source))
+                            else _wib(ts_utc), esc(source)))
         else:
-            lines.append("Harga emas dunia")
-            lines.append("%s dolar AS per ons, %s %s%% dari %s."
-                         % (_num(value, 2), kata.lower(),
+            lines.append("<b>Harga emas dunia</b>")
+            lines.append("\u2022 <b>%s</b> dolar AS per ons, %s %s%% dari %s"
+                         % (_num(value, 2), kata,
                             _num(abs(pct) * 100, 2), _num(prev, 2)))
             if rate:
                 per_gram = value / TROY_OZ_GRAM * rate[0]
-                lines.append(
-                    "Kalau ditukar dengan kurs sekarang, kira-kira %s per "
-                    "gram. Itu harga bahannya saja. Harga beli di toko selalu "
-                    "lebih tinggi karena ada ongkos cetak batangan dan untung "
-                    "penjual." % _rp(per_gram))
-            lines.append("Data %s dari %s." % (_wib(ts_utc), source))
+                lines.append("\u2022 setara <b>%s</b> per gram dengan kurs "
+                             "sekarang" % _rp(per_gram))
+                lines.append("\u2022 itu harga bahannya saja; di toko lebih "
+                             "tinggi karena ada ongkos cetak batangan dan "
+                             "untung penjual")
+            lines.append("\u2022 data %s, <i>%s</i>" % (_wib(ts_utc), esc(source)))
         lines.append("")
 
     if rate:
         umur = _age(rate[2], now)
-        lines.append("Kurs dolar %s, %s." % (
+        lines.append("<i>Kurs dolar %s, %s.</i>" % (
             _rp(rate[0]),
             "baru diperbarui" if umur == "baru" else "data %s lalu" % umur))
     return "\n".join(lines).rstrip(), new_base, biggest, seeded
@@ -392,20 +456,24 @@ def health_report(state, failures, now):
         state["fail_streak"] = state.get("fail_streak", 0) + 1
         if state["fail_streak"] >= FAIL_STREAK_ALERT and not state["fail_alerted"]:
             state["fail_alerted"] = True
-            return ("Bot tidak bisa mengambil harga\n\n"
-                    "Sudah %d kali berturut-turut gagal, jadi harga yang kamu "
-                    "lihat di sini mungkin sudah tertinggal. Biasanya ini "
-                    "karena situs sumbernya sedang tidak bisa dibuka, dan "
-                    "pulih sendiri.\n\nPenyebab terakhir:\n%s" % (
+            return ("\u26A0\uFE0F <b>Bot tidak bisa mengambil harga</b>\n\n"
+                    "\u2022 sudah <b>%d kali berturut-turut</b> gagal\n"
+                    "\u2022 harga yang kamu lihat di sini mungkin sudah "
+                    "tertinggal\n"
+                    "\u2022 biasanya situs sumbernya sedang tidak bisa "
+                    "dibuka, dan pulih sendiri\n\n"
+                    "<b>Penyebab terakhir</b>\n%s" % (
                         state["fail_streak"],
-                        "\n".join("- " + f for f in failures)))
+                        "\n".join("\u2022 <code>%s</code>" % esc(f)
+                                   for f in failures)))
         return None
     recovered = state.get("fail_alerted")
     state["fail_streak"] = 0
     state["fail_alerted"] = False
     if not recovered:
         return None
-    return "Harga sudah bisa diambil lagi. Semuanya normal."
+    return ("\u2705 <b>Harga sudah bisa diambil lagi</b>\n"
+            "Semuanya normal.")
 
 
 # --- satu putaran -----------------------------------------------------------

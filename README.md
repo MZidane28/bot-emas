@@ -248,6 +248,17 @@ membaca alasannya.
    dibuat dari `os.urandom(16).hex()`, karena boundary tetap bisa saja muncul
    di dalam byte PNG dan memotong badan permintaan di tempat yang salah.
 
+25. **Satu tag HTML rusak menjatuhkan seluruh pesan.** Telegram membalas
+   `can't parse entities` dan tidak mengirim apa pun. Teks kegagalan paling
+   berbahaya karena kerap berbentuk `<urlopen error ...>`; semuanya harus
+   lewat `notify.esc()`. Ada jaring pengaman yang mengulang tanpa
+   `parse_mode`, tetapi itu cadangan, bukan izin untuk ceroboh.
+
+26. **Batas caption 1.024 dihitung SETELAH tag diurai.** Pesan ramalan 970
+   karakter mentah tetapi hanya 858 yang tampak. Memakai panjang mentah akan
+   memotong pesan yang sebenarnya muat, jadi `split_caption` mengukur dengan
+   `strip_tags`.
+
 ## Ramalan
 
 Titik ramalan: naif + drift. Rentang: **EWMA(0,94) dengan koreksi rasio
@@ -267,6 +278,23 @@ menang, laporan akan menunjukkannya.
 
 Ramalan dikirim sekali sehari setelah jam 8 WIB sebagai **gambar PNG** berisi
 grafik 60 hari terakhir dengan pita ramalannya, plus caption penjelasan.
+
+### Tipografi
+
+Pesan dikirim dengan `parse_mode=HTML`: judul tebal, kata kunci miring, dan
+daftar berbulir. HTML dipilih, bukan MarkdownV2, karena MarkdownV2 mewajibkan
+meng-escape belasan karakter biasa termasuk titik dan tanda hubung, yang
+justru paling banyak muncul di angka harga.
+
+Setiap nilai yang bukan tulisan kita sendiri harus lewat `notify.esc()`,
+terutama teks kegagalan: bentuk `<urlopen error ...>` akan dibaca Telegram
+sebagai tag dan menjatuhkan **seluruh** pesan dengan `can't parse entities`.
+Itu berarti notifikasi hilang, bukan sekadar jelek. `test_all_messages_are_valid_telegram_html`
+memeriksa tag berpasangan dan tidak ada `<` mentah di keempat jenis pesan.
+
+Kalau Telegram tetap menolak, `send_telegram` dan `send_photo` mengulang
+sekali tanpa `parse_mode` dengan tag dibuang. Pesan sampai tanpa tebal, bukan
+hilang.
 
 ### Bahasa pesan
 
