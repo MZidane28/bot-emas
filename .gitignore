@@ -1,0 +1,11 @@
+# Rahasia. Jangan pernah di-commit.
+.env
+
+# Turunan: dibangun ulang dari data/observations.csv dengan
+# `python3 collect.py --rebuild-db`. Tidak masuk git karena SQLite berbentuk
+# biner, sehingga git menyimpan blob baru utuh setiap commit. Dengan siklus 15
+# menit itu berarti pertumbuhan repo dalam hitungan gigabyte per bulan.
+gold.db
+
+*.pyc
+__pycache__/

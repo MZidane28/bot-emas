@@ -1,0 +1,123 @@
+# Bot Emas
+
+Pemantau harga emas Indonesia dengan notifikasi Telegram dan ramalan harga.
+
+Spesifikasi lengkap: [PRD.md](PRD.md). Dasar pemilihan metode ramalan:
+[LITERATURE.md](LITERATURE.md).
+
+## Status
+
+**M1 selesai** — pengambilan data, validasi, penyimpanan. Belum ada notifikasi.
+
+| Tahap | Isi | Status |
+|---|---|---|
+| M1 | Ambil data, validasi, SQLite | selesai |
+| M2 | Notifikasi Telegram, aturan kebisingan, health check | belum |
+| M3 | Pengumpulan riwayat berjalan, baseline naif dievaluasi | belum |
+| M4 | Model ramalan, laporan akurasi walk-forward | belum |
+
+## Menjalankan
+
+Tanpa instalasi apa pun. Hanya butuh Python 3 standard library.
+
+```bash
+python3 collect.py
+```
+
+```bash
+python3 collect.py --status
+```
+
+```bash
+python3 test_bot.py
+```
+
+Backfill riwayat, dijalankan sekali saja:
+
+```bash
+python3 backfill.py --delay 1.5
+```
+
+## Isi
+
+| Berkas | Isi |
+|---|---|
+| `sources.py` | Pengambilan dan penguraian dari gold-api.com, fxratesapi.com, harga-emas.org |
+| `store.py` | Skema SQLite dan pemeriksaan integritas |
+| `collect.py` | Satu siklus: ambil, validasi, simpan |
+| `backfill.py` | Tarik riwayat harian sejak 22 Februari 2023 |
+| `test_bot.py` | Pemeriksaan mandiri berbasis assert, termasuk parser terhadap HTML nyata |
+| `testdata/` | Salinan HTML nyata untuk menguji parser tanpa jaringan |
+| `gold.db` | Basis data, di-commit supaya riwayat bertahan antar jalannya GitHub Actions |
+
+## Data yang dikumpulkan
+
+| Metrik | Satuan | Sumber | Frekuensi |
+|---|---|---|---|
+| `spot_xauusd` | USD per troy ounce | gold-api.com | tiap siklus |
+| `usdidr` | IDR per USD | fxratesapi.com, cadangan open.er-api.com | tiap jam |
+| `lm_pegadaian` | IDR per gram, per ukuran batangan | harga-emas.org | sekali sehari |
+| `lm_antam` | IDR per gram, per ukuran batangan | harga-emas.org | sekali sehari, **sudah berhenti diperbarui** |
+| `pluang` | IDR per gram | harga-emas.org | sekali sehari |
+
+Cakupan riwayat berbeda per seri, dan ini sudah dipetakan:
+
+| Seri | Hari terpakai | Rentang | Blok terpanjang |
+|---|---|---|---|
+| `pluang` | 1.358 dari 1.380 | 2023-02-22 .. 2026-12-02 | 1.347 hari |
+| `lm_pegadaian` | 411 dari 515 | 2025-07-07 .. 2026-12-03 | 326 hari, lalu lubang 3,5 bulan, lalu 80 hari |
+| `lm_antam` | 444 | 2025-07-07 .. 2026-10-23 | 401 hari, lalu berhenti |
+
+Backfill penuh sudah dijalankan: 1.363 dari 1.377 halaman berhasil. Delapan
+belas tanggal di Feb-Jun 2023 memang tidak punya tabel harga, sebagian besar
+hari Minggu.
+
+Sumbernya kadang menaruh sampah di sel harga sehingga parser menghasilkan
+1 rupiah per gram. Pemeriksaan rentang menandai 58 baris seperti itu pada 7
+tanggal. Baris bertanda tetap disimpan dengan `raw_ok=0` agar bisa diselidiki,
+tetapi tidak dipakai sebagai harga.
+
+## Hal yang mudah salah
+
+Empat jebakan yang sudah ditemukan dan ditangani. Jangan dihapus tanpa
+membaca alasannya.
+
+1. **Kolom Antam di harga-emas.org basi.** Pada 3 Desember 2026 stempelnya 23
+   Oktober 2026, tertinggal enam minggu, sementara kolom Pegadaian harian. Seri
+   kanonik kita adalah Pegadaian. Stempel tanggal diurai dan dibandingkan;
+   selisih lebih dari sehari ditandai `KOLOM BASI`.
+2. **Angka tabel adalah harga per batangan, bukan per gram,** walaupun
+   headernya menulis "per Gram". Baris 1000 gram berbunyi Rp2.290.144.000.
+3. **Nama bulan di URL riwayat memakai ejaan situs itu, termasuk salah tulis
+   `Febuari`.** Memakai `Februari` yang benar menghasilkan 404 dan akan
+   menghilangkan seluruh bulan Februari dari data latih. Stempel tanggal justru
+   memakai `Februari` yang benar, jadi keduanya harus diterima.
+4. **Halaman riwayat untuk hari ini membalas HTTP 307.** Harga hari ini diambil
+   dari homepage. Satu parser melayani kedua tata letak karena kolom dicari
+   lewat teks header, bukan posisinya.
+5. **Kolom yang tersedia berbeda menurut tanggal.** Halaman 2023 sampai
+   pertengahan 2025 hanya punya Pluang. Parser mengambil apa pun yang ada dan
+   tidak menuntut kolom tertentu, karena menuntut `Pegadaian` membuat seluruh
+   backfill 2023 gagal.
+6. **Penanda backfill adalah `pluang`, bukan `lm_pegadaian`.** Hanya Pluang yang
+   ada di setiap halaman. Memakai lm_pegadaian sebagai penanda akan membuat
+   tanggal lama dianggap belum diambil selamanya, lalu diambil ulang tiap kali
+   backfill dijalankan.
+7. **Ambang lompatan diskalakan akar jarak hari** (`10% x sqrt(hari)`, batas
+   60%), bukan tetap 10%. Ini bug nyata yang pernah terjadi: harga hari ini
+   disimpan lebih dulu, lalu backfill menyimpan data 2025, dan pemeriksaan
+   membandingkan tiap baris lampau ke harga hari ini. Akibatnya 1.905 baris
+   tertandai rusak padahal benar. Pembanding sekarang hari kalender sebelumnya.
+8. **Deteksi kolom basi ada di `store.check()`, bukan di parser.** Kalau ada di
+   parser, `--revalidate` membuangnya dan baris lm_antam bertanggal hari ini
+   akan terbaca seperti harga hari ini padahal stempelnya Oktober.
+9. **`sitemap-history.xml` tertinggal.** Berhenti di 30 November 2026 padahal
+   halaman Desember ada. Backfill menghitung tanggal dari kalender, bukan dari
+   sitemap.
+
+## Rahasia
+
+`TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` belum dipakai sampai M2. Nanti
+disimpan sebagai GitHub Actions Secrets, dan untuk pengembangan lokal di `.env`
+yang sudah masuk `.gitignore`. Token bot yang bocor memungkinkan orang lain
+mengirim pesan sebagai bot ini, jadi token tidak boleh masuk kode atau log.

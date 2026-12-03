@@ -1,0 +1,47 @@
+name: collect
+
+on:
+  schedule:
+    # Tiap 15 menit. Cron GitHub sering telat beberapa menit, jadi interval
+    # efektifnya 10-20 menit. Itu memadai untuk ambang 0,5% dan untuk harga
+    # logam mulia yang hanya berubah sekali sehari (PRD §8).
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+# Hanya satu siklus berjalan sekaligus. Tanpa ini, dua siklus dapat menulis
+# gold.db bersamaan lalu saling menimpa saat commit.
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Tidak ada langkah install: bot ini hanya memakai standard library.
+      - name: Ambil data
+        run: python3 collect.py
+
+      - name: Ringkasan
+        run: python3 collect.py --status
+
+      - name: Simpan data kembali ke repo
+        run: |
+          if git diff --quiet -- data/observations.csv; then
+            echo "tidak ada data baru"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/observations.csv
+          git commit -m "data: siklus $(date -u +%Y-%m-%dT%H:%MZ)"
+          # Siklus lain mungkin sudah menambah commit; rebase lalu dorong.
+          # CSV hanya ditambah di akhir, jadi rebase jarang bentrok, dan kalau
+          # bentrok pun cukup menggabungkan baris.
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
