@@ -5,6 +5,10 @@ Pemantau harga emas Indonesia dengan notifikasi Telegram dan ramalan harga.
 Spesifikasi lengkap: [PRD.md](PRD.md). Dasar pemilihan metode ramalan:
 [LITERATURE.md](LITERATURE.md).
 
+Repo privat. Cron 30 menit, bukan 15, karena GitHub menagih Actions repo privat
+per job dibulatkan ke atas ke menit terdekat: 15 menit akan melewati kuota
+gratis 2.000 menit per bulan sekitar hari ke-21.
+
 ## Status
 
 **M1 selesai** — pengambilan data, validasi, penyimpanan. Belum ada notifikasi.
@@ -47,7 +51,7 @@ python3 collect.py --rebuild-db
 ## Mengapa CSV, bukan SQLite, yang di-commit
 
 SQLite berbentuk biner, sehingga git menyimpan blob baru utuh setiap commit.
-Dengan siklus 15 menit, yaitu sekitar 2.880 commit per bulan dikali basis data
+Dengan siklus 30 menit, yaitu sekitar 1.440 commit per bulan dikali basis data
 6 MB, repo akan tumbuh beberapa gigabyte per bulan dan melewati batas peringatan
 GitHub dalam hitungan hari.
 

@@ -289,7 +289,7 @@ berubah.
 ## 8. Arsitektur
 
 ```
-GitHub Actions (cron, tiap 15 menit)
+GitHub Actions (cron, tiap 30 menit)
   -> fetch spot                 -> validasi -> CSV
   -> fetch kurs (tiap jam saja) -> validasi -> CSV
   -> fetch harga LM (1x/hari)   -> validasi -> CSV
@@ -298,8 +298,20 @@ GitHub Actions (cron, tiap 15 menit)
 ```
 
 **Mengapa GitHub Actions:** gratis, selalu hidup, tanpa server untuk dirawat.
+
+**Cadence 30 menit, dan alasannya biaya.** Repo ini privat. GitHub menagih
+Actions repo privat per job dibulatkan **ke atas** ke menit terdekat, sehingga
+job 25 detik tetap tertagih satu menit penuh. Cron 15 menit berarti sekitar
+2.880 job per bulan, yaitu sekitar 2.880 menit tertagih, melewati kuota gratis
+2.000 menit per bulan sekitar hari ke-21. Cron 30 menit memberi sekitar 1.440
+menit dengan sisa lega. Repo publik mendapat Actions tanpa batas, tetapi itu
+berarti seluruh kode dan riwayat harga dapat dibaca siapa saja; privat dipilih.
+
+Angka kuota ini perlu dicek sendiri di halaman billing akun, karena ketentuan
+GitHub dapat berubah.
+
 **Konsekuensi yang diterima:** cron GitHub tidak tepat waktu dan sering telat
-beberapa menit, sehingga interval efektif 10–20 menit. Ini memadai untuk
+beberapa menit, sehingga interval efektif 30–45 menit. Ini memadai untuk
 ambang 0,5% dan untuk harga Antam yang hanya berubah sekali sehari. Ini **tidak**
 memadai bila kelak dibutuhkan notifikasi per menit; pada kasus itu sistem harus
 dipindah ke VPS. Karena itu logika bot dipisahkan dari penjadwalnya, sehingga
@@ -309,7 +321,7 @@ pemindahan hanya mengganti lapisan penjadwalan.
 
 | Sumber | Frekuensi | Permintaan/bulan | Kuota |
 |---|---|---|---|
-| `gold-api.com` (spot) | tiap 15 menit | ~2.880 | tanpa batas (klaim vendor) |
+| `gold-api.com` (spot) | tiap 30 menit | ~1.440 | tanpa batas (klaim vendor) |
 | `fxratesapi.com` (kurs) | tiap 1 jam | ~720 | 1.000/bulan (belum terverifikasi resmi) |
 | `harga-emas.org` (LM Pegadaian) | 1x sehari | ~30 | scraping; `robots.txt` memuat `Disallow:` kosong, jadi mengizinkan |
 

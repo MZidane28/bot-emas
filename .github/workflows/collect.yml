@@ -2,10 +2,17 @@ name: collect
 
 on:
   schedule:
-    # Tiap 15 menit. Cron GitHub sering telat beberapa menit, jadi interval
-    # efektifnya 10-20 menit. Itu memadai untuk ambang 0,5% dan untuk harga
+    # Tiap 30 menit. Cron GitHub sering telat beberapa menit, jadi interval
+    # efektifnya 30-45 menit. Itu memadai untuk ambang 0,5% dan untuk harga
     # logam mulia yang hanya berubah sekali sehari (PRD §8).
-    - cron: "*/15 * * * *"
+    #
+    # Dipilih 30 dan bukan 15 menit karena biaya, bukan karena teknis. Repo ini
+    # privat, dan GitHub menagih Actions repo privat per job dibulatkan KE ATAS
+    # ke menit terdekat. Cron 15 menit berarti ~2.880 job/bulan, yaitu ~2.880
+    # menit tertagih walau tiap job hanya berjalan ~25 detik, melewati kuota
+    # gratis 2.000 menit/bulan sekitar hari ke-21. Cron 30 menit memberi ~1.440
+    # menit, dengan sisa lega.
+    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 # Hanya satu siklus berjalan sekaligus. Tanpa ini, dua siklus dapat menulis
