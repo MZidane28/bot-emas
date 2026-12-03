@@ -2,7 +2,7 @@
  "fail_alerted": false,
  "fail_streak": 0,
  "last_forecast": "2026-12-03",
- "last_sent": "2026-12-03T08:12:21.724744+00:00",
+ "last_sent": null,
  "series": {
   "lm_pegadaian:1.0": {
    "at": "2026-12-03T06:34:34.049981+00:00",
