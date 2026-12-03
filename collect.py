@@ -14,9 +14,11 @@ Pemakaian:
     python3 collect.py --revalidate # hitung ulang validasi seluruh baris harian
     python3 collect.py --rebuild-db # bangun gold.db dari CSV untuk analisis manual
     python3 collect.py --no-notify  # ambil data tanpa mengirim notifikasi
+    python3 evaluate.py             # evaluasi baseline ramalan (PRD §9)
 """
 
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 
 # Kurs diambil paling sering sekali per jam. Kuota free tier fxratesapi
@@ -24,6 +26,15 @@ from datetime import date, datetime, timedelta, timezone
 # 2.880. Lihat PRD §8.1. Pembaruan sumbernya sendiri bergranularitas satu menit,
 # jadi memanggil lebih sering tidak memberi data baru.
 RATE_MIN_INTERVAL = timedelta(minutes=55)
+
+# Susulan riwayat. collect.py hanya pernah mengambil halaman hari ini, jadi
+# setiap kali workflow mati beberapa hari, hari-hari itu berlubang selamanya.
+# Tiap siklus memeriksa seminggu terakhir dan mengambil paling banyak tiga
+# halaman yang belum ada. Dalam keadaan normal daftarnya kosong dan tidak ada
+# permintaan tambahan sama sekali.
+CATCHUP_DAYS = 7
+CATCHUP_MAX_PAGES = 3
+CATCHUP_DELAY = 1.5
 
 import notify
 import sources
@@ -97,6 +108,27 @@ def _collect_lm(conn, notes, failures):
             (one or kilo or list(rows.values())[0]).note))
 
 
+def _catchup(conn, notes, failures):
+    """Ambil tanggal yang terlewat dalam seminggu terakhir."""
+    # Halaman riwayat untuk hari ini membalas HTTP 307, jadi berhenti di kemarin.
+    end = date.today() - timedelta(days=1)
+    todo = store.missing_dates(conn, end - timedelta(days=CATCHUP_DAYS - 1), end)
+    if not todo:
+        return
+    todo = todo[:CATCHUP_MAX_PAGES]
+    for i, d in enumerate(todo):
+        if i:
+            time.sleep(CATCHUP_DELAY)
+        try:
+            # current=False: data lampau memang tua, jangan ditandai basi.
+            saved, flagged = store.save(conn, sources.fetch_lm(date=d),
+                                        current=False)
+            notes.append("susulan %s: %d baris tersimpan, %d ditandai"
+                         % (d, saved, flagged))
+        except sources.FetchError as e:
+            failures.append("susulan %s: %s" % (d, e))
+
+
 def run(conn, force_lm=False, force_rate=False):
     """Jalankan satu siklus. Kembalikan (daftar_pesan, daftar_kegagalan)."""
     notes, failures = [], []
@@ -114,6 +146,8 @@ def run(conn, force_lm=False, force_rate=False):
     # Harga logam mulia: sekali sehari, karena memang hanya berubah sekali sehari.
     if force_lm or not _lm_already_today(conn):
         _collect_lm(conn, notes, failures)
+
+    _catchup(conn, notes, failures)
 
     return notes, failures
 

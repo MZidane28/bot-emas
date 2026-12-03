@@ -7,11 +7,14 @@ produksi gagal, jadi tes ini menjaga logika parsing, bukan kesehatan situs.
 """
 
 import io
+import math
 import os
 import sys
 import tempfile
 from datetime import date, datetime, timedelta, timezone
 
+import collect
+import evaluate
 import notify
 import sources
 import store
@@ -546,6 +549,183 @@ def test_notify_error_never_leaks_token():
         assert "RAHASIA" not in str(e), str(e)
     except Exception as e:
         assert "RAHASIA" not in str(e), str(e)
+
+
+# --- evaluasi baseline (PRD §9.5, §9.6) -------------------------------------
+
+def _line(n, start=1000.0, step=10.0, skip=()):
+    """Seri harga lurus naik. skip: offset hari yang dibuang, untuk uji lubang."""
+    base = date(2024, 1, 1)
+    return [(base + timedelta(days=i), start + step * i)
+            for i in range(n) if i not in skip]
+
+
+def test_eval_pairs_follow_calendar_not_row_order():
+    # Lubang 20 hari. Horizon 1 hari tidak boleh menyeberangi lubang itu,
+    # karena kalau memakai urutan baris, pasangan di tepi lubang akan
+    # diam-diam menjadi horizon 21 hari.
+    series = _line(120, skip=range(80, 100))
+    rec = evaluate.walk_forward(series, 1, min_train=10)
+    for d0, y0, target, y_true, _f, _d in rec:
+        assert (target - d0).days == 1, (d0, target)
+        assert abs(y_true - y0 - 10.0) < 1e-9, (d0, y0, y_true)
+    # Origin tepat sebelum lubang tidak punya pasangan.
+    origins = {r[0] for r in rec}
+    assert series[79][0] not in origins, "pasangan menyeberangi lubang"
+
+
+def test_eval_drift_is_exact_on_straight_line():
+    # Harga naik 10 per hari. Drift yang benar persis 10, jadi naif+drift
+    # harus tepat dan naif harus salah sebesar 10*h.
+    series = _line(200)
+    for h in (1, 7):
+        rec = evaluate.walk_forward(series, h, min_train=10)
+        naif = evaluate.metrics(rec, h, "naif")
+        drift = evaluate.metrics(rec, h, "drift")
+        assert drift["rmse"] < 1e-6, (h, drift["rmse"])
+        assert abs(naif["rmse"] - 10.0 * h) < 1e-6, (h, naif["rmse"])
+
+
+def test_eval_no_future_leak():
+    # Ramalan untuk origin yang sama tidak boleh berubah ketika data di
+    # belakangnya ditambah. Itu definisi operasional "tidak bocor".
+    full = _line(300)
+    short = full[:200]
+    a = {r[0]: (r[4], r[5]) for r in evaluate.walk_forward(short, 1, min_train=10)}
+    b = {r[0]: (r[4], r[5]) for r in evaluate.walk_forward(full, 1, min_train=10)}
+    assert a, "tidak ada catatan"
+    for d in a:
+        assert abs(a[d][0] - b[d][0]) < 1e-9, d
+        assert abs(a[d][1] - b[d][1]) < 1e-9, d
+
+
+def test_eval_drift_direction_equals_up_share():
+    # Klaim §9.5: naif+drift selalu meramalkan naik, jadi akurasi arahnya
+    # sama persis dengan proporsi hari naik. Dipakai zigzag yang tetap
+    # menanjak supaya ada hari turun dan hari datar.
+    base = date(2024, 1, 1)
+    vals, v = [], 1000.0
+    for i in range(200):
+        v += (30.0, -10.0, 0.0)[i % 3]
+        vals.append((base + timedelta(days=i), v))
+    rec = evaluate.walk_forward(vals, 1, min_train=10)
+    m = evaluate.metrics(rec, 1, "drift")
+    assert abs(m["dir_acc"] - m["up_share"]) < 1e-12, m
+    assert m["flat_share"] > 0.2, m["flat_share"]
+
+
+def test_eval_r2_in_return_space_not_price_level():
+    # Naif meramalkan return nol. Karena rata-rata return positif, R² ruang
+    # return harus NEGATIF. Di level harga angka yang sama akan mendekati 1,
+    # dan itulah ilusi yang dihindari §9.1.
+    series = _line(200)
+    rec = evaluate.walk_forward(series, 1, min_train=10)
+    naif = evaluate.metrics(rec, 1, "naif")
+    assert naif["r2_return"] < 0, naif["r2_return"]
+    y = [r[3] for r in rec]
+    f = [r[4] for r in rec]
+    ybar = sum(y) / len(y)
+    r2_level = 1 - (sum((a - b) ** 2 for a, b in zip(y, f))
+                    / sum((a - ybar) ** 2 for a in y))
+    assert r2_level > 0.99, r2_level
+
+
+def test_eval_dm_detects_a_real_difference():
+    # Model yang jelas lebih baik harus menghasilkan p kecil, dan model yang
+    # identik harus menghasilkan p besar. Tanpa ini, uji DM bisa selalu
+    # mengembalikan "tidak signifikan" dan tidak ada yang tahu.
+    # Galat berderau, bukan konstan: galat konstan membuat varians nol,
+    # sehingga uji ini akan "lulus" karena derau titik-mengambang saja.
+    import random
+    random.seed(11)
+    good = [random.gauss(0, 1) for _ in range(200)]
+    bad = [g * 1.5 for g in good]        # jelas lebih buruk, varians nyata
+    dm, p = evaluate.diebold_mariano(good, bad, 1)
+    assert dm < 0 and p < 0.001, (dm, p)
+
+    # Dua model yang galatnya sama besar: tidak boleh signifikan.
+    mirror = [-g for g in good]          # kuadratnya identik, tanda berbeda
+    dm2, p2 = evaluate.diebold_mariano(good, mirror, 1)
+    assert math.isnan(p2) or p2 > 0.5, (dm2, p2)
+
+    # Beda kecil dan acak: p harus besar.
+    noisy = [g + random.gauss(0, 0.01) for g in good]
+    dm3, p3 = evaluate.diebold_mariano(good, noisy, 1)
+    assert p3 > 0.05, (dm3, p3)
+
+
+def test_eval_dm_newey_west_widens_variance():
+    # Untuk h>1 jendela target bertumpang tindih, jadi varian harus dikoreksi.
+    # Pada galat yang berkorelasi positif, p untuk h=7 harus LEBIH BESAR
+    # daripada p untuk h=1: mengabaikan korelasi membuat keunggulan palsu
+    # terlihat signifikan.
+    import random
+    random.seed(7)
+    a, b, prev = [], [], 0.0
+    for _ in range(400):
+        prev = 0.9 * prev + random.gauss(0, 1)
+        a.append(1.0 + 0.3 * prev)
+        b.append(1.2 + 0.3 * prev)
+    _, p1 = evaluate.diebold_mariano(a, b, 1)
+    _, p7 = evaluate.diebold_mariano(a, b, 7)
+    assert p7 > p1, (p1, p7)
+
+
+def test_eval_skips_broken_and_stale_rows():
+    conn = store.connect(":memory:", csv_path=None)
+    # Kolom basi: harga Oktober dengan tanggal hari ini. Harus dibuang, kalau
+    # tidak ia menyuntik return nol yang tidak pernah terjadi.
+    today = date.today().strftime("%Y-%m-%d")
+    store.save(conn, [sources.Obs(today + "T00:00:00+00:00", today, "uji",
+                                  "lm_antam", 1.0, 2000000.0, "IDR",
+                                  "stempel 2026-10-23")], csv_path=None)
+    assert evaluate.load_series(conn, "lm_antam") == [], \
+        evaluate.load_series(conn, "lm_antam")
+
+
+def test_eval_volatility_uses_consecutive_days_only():
+    # Lubang 20 hari tidak boleh dihitung sebagai satu return harian: selisih
+    # 20 hari akan terbaca sebagai lompatan harian dan membesarkan volatilitas.
+    series = _line(120, step=10.0, skip=range(80, 100))
+    sd, n = evaluate.volatility(series)
+    assert n == len(series) - 2, n        # satu pasangan hilang di tepi lubang
+    assert sd < 0.01, sd
+
+
+def test_catchup_fetches_only_missing_recent_dates():
+    # Tanpa susulan, setiap hari workflow mati berlubang selamanya: collect.py
+    # hanya pernah mengambil halaman hari ini.
+    conn = store.connect(":memory:", csv_path=None)
+    today = date.today()
+    # Isi seminggu terakhir KECUALI tiga hari.
+    missing = {today - timedelta(days=n) for n in (2, 4, 6)}
+    for n in range(1, collect.CATCHUP_DAYS + 1):
+        d = today - timedelta(days=n)
+        if d in missing:
+            continue
+        iso = d.strftime("%Y-%m-%d")
+        store.save(conn, [sources.Obs(iso + "T00:00:00+00:00", iso, "uji",
+                                      "pluang", 1.0, 2000000.0, "IDR", None)],
+                   current=False, csv_path=None)
+
+    asked = []
+    real_fetch, real_sleep = sources.fetch_lm, collect.time.sleep
+    sources.fetch_lm = lambda date=None: asked.append(date) or [
+        sources.Obs(date.strftime("%Y-%m-%d") + "T00:00:00+00:00",
+                    date.strftime("%Y-%m-%d"), "uji", "pluang", 1.0,
+                    2000000.0, "IDR", None)]
+    collect.time.sleep = lambda s: None
+    try:
+        notes, failures = [], []
+        collect._catchup(conn, notes, failures)
+    finally:
+        sources.fetch_lm, collect.time.sleep = real_fetch, real_sleep
+
+    assert failures == [], failures
+    assert len(asked) == collect.CATCHUP_MAX_PAGES, asked
+    assert set(asked) <= missing, (asked, missing)
+    # Hari ini tidak boleh diminta: halaman riwayat hari ini membalas HTTP 307.
+    assert today not in asked, asked
 
 
 def main():

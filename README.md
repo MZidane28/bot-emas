@@ -11,14 +11,14 @@ gratis 2.000 menit per bulan sekitar hari ke-21.
 
 ## Status
 
-**M1 dan M2 selesai** — pengambilan data, validasi, penyimpanan, dan notifikasi
-Telegram. Belum ada ramalan harga.
+**M1, M2, M3 selesai** — pengambilan data, validasi, penyimpanan, notifikasi
+Telegram, dan evaluasi baseline ramalan. Belum ada ramalan harga.
 
 | Tahap | Isi | Status |
 |---|---|---|
 | M1 | Ambil data, validasi, SQLite | selesai |
 | M2 | Notifikasi Telegram, aturan kebisingan, health check | selesai |
-| M3 | Pengumpulan riwayat berjalan, baseline naif dievaluasi | belum |
+| M3 | Pengumpulan riwayat berjalan, baseline naif dievaluasi | selesai |
 | M4 | Model ramalan, laporan akurasi walk-forward | belum |
 
 ## Menjalankan
@@ -47,6 +47,12 @@ Kirim satu pesan uji ke Telegram:
 
 ```bash
 python3 notify.py --test
+```
+
+Evaluasi baseline ramalan dan tulis ulang `BASELINE.md`:
+
+```bash
+python3 evaluate.py --report
 ```
 
 Backfill riwayat, dijalankan sekali saja:
@@ -84,6 +90,8 @@ karena ia mengubah baris yang sudah ada.
 | `store.py` | Skema SQLite dan pemeriksaan integritas |
 | `collect.py` | Satu siklus: ambil, validasi, simpan, notifikasi |
 | `notify.py` | Notifikasi Telegram: ambang, cooldown, jam tenang, health check |
+| `evaluate.py` | Evaluasi walk-forward baseline naif dan naif+drift |
+| `BASELINE.md` | Hasil evaluasi baseline, dihasilkan `evaluate.py --report` |
 | `backfill.py` | Tarik riwayat harian sejak 22 Februari 2023 |
 | `test_bot.py` | Pemeriksaan mandiri berbasis assert, termasuk parser terhadap HTML nyata |
 | `testdata/` | Salinan HTML nyata untuk menguji parser tanpa jaringan |
@@ -170,6 +178,43 @@ membaca alasannya.
    notifikasi tidak bisa memakai tanggal lampau: `notify` memang mengabaikan
    baris basi. Pengujian ambang memakai seri tick (spot), yang tidak punya
    `obs_date` sehingga tidak pernah basi.
+
+13. **Lubang riwayat `lm_pegadaian` 29 Mei - 14 September 2026 ada di sumbernya,
+   bukan di backfill.** Halaman harian untuk tanggal-tanggal itu memang tidak
+   punya kolom Pegadaian, sementara kolom Antam dan Pluang ada. Diperiksa
+   dengan mengambil ulang 2026-03-30, 2026-07-01 dan 2026-11-03 secara
+   langsung. Jangan jalankan ulang backfill untuk mengisinya; tidak akan terisi.
+
+14. **Baris `stale_flag=1` harus dibuang dari evaluasi ramalan.** Kolom Antam
+   yang berhenti di 23 Oktober 2026 tetap disajikan halaman depan setiap hari,
+   jadi memakainya menyuntik return nol yang tidak pernah terjadi: volatilitas
+   terukur mengecil dan baseline naif tampak lebih akurat daripada sebenarnya.
+
+15. **Pasangan `(t, t+h)` harus dibentuk menurut kalender, bukan urutan baris.**
+   Seri ini berlubang. Dengan urutan baris, "horizon 1 hari" di tepi lubang 109
+   hari diam-diam menjadi horizon 110 hari.
+
+16. **Uji Diebold-Mariano butuh koreksi Newey-West untuk h>1.** Jendela target
+   bertumpang tindih, jadi galatnya berkorelasi. Tanpa koreksi, p terlalu kecil
+   dan keunggulan palsu terlihat signifikan.
+
+## Baseline ramalan
+
+Hasil terukur ada di [BASELINE.md](BASELINE.md). Ringkasnya: dari 6 kombinasi
+seri-horizon, naif+drift tidak mengalahkan naif pada satu pun, dan p
+Diebold-Mariano terkecil adalah 0,874. Itu sejalan dengan literatur
+([LITERATURE.md](LITERATURE.md)): pada horizon sehari, random walk tidak
+terkalahkan.
+
+Dua hal yang membuat angka arah mudah disalahbaca, dan karena itu dilaporkan
+eksplisit:
+
+- **Akurasi arah naif+drift sama persis dengan proporsi hari naik.** Drift emas
+  positif, jadi model itu selalu menebak "naik" dan benar tepat pada hari naik.
+  Membandingkan ke 50% akan menyimpulkan ada sinyal padahal tidak ada.
+- **11%-22% pasangan horizon 1 hari datar**, karena harga fisik sering ditahan
+  sehari penuh. Hari datar dihitung "tidak naik", sehingga proporsi hari naik
+  `lm_pegadaian` cuma 40,29% walau harganya naik 25,6% sepanjang periode.
 
 ## Notifikasi
 

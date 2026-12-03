@@ -428,8 +428,17 @@ Lihat `LITERATURE.md` untuk sumber dan angkanya.
 
 ### 9.1 Target
 
-Harga jual Antam dalam rupiah, horizon 1 hari dan 7 hari. **Dimodelkan di ruang
-return, bukan level harga.**
+Harga Logam Mulia Pegadaian 1 gram dalam rupiah, horizon 1 hari dan 7 hari.
+**Dimodelkan di ruang return, bukan level harga.**
+
+**Koreksi.** Versi pertama menyebut "harga jual Antam". Kolom Antam di
+harga-emas.org berhenti diperbarui pada 23 Oktober 2026 (§5.3), jadi targetnya
+berpindah ke kolom Pegadaian, sejalan dengan §5.3 dan §6.
+
+Seri `pluang` dipakai sebagai seri uji utama karena riwayatnya jauh lebih
+panjang: 1.358 hari berurutan terhadap 404 hari untuk `lm_pegadaian`. Keduanya
+harga emas fisik dalam rupiah dan bergerak hampir seiring, jadi kesimpulan
+metodologis dari `pluang` berlaku untuk target.
 
 Alasan: Aldemir dkk. (2026) menunjukkan R² di level harga mencapai 0,9965 untuk
 benchmark naif sekalipun, sementara R² di ruang return non-positif untuk semua
@@ -516,6 +525,35 @@ Pada Aldemir dkk., GARCH dan Ridge sama-sama mencapai 55,94% — dan angka itu
 persis sama dengan proporsi hari naik di periode uji. Model yang tampak "56%
 akurat" itu sebenarnya tidak lebih baik daripada aturan "selalu tebak naik".
 Membandingkan ke 50% akan membuat kita menyimpulkan ada sinyal padahal tidak ada.
+
+### 9.5a Hasil baseline yang terukur (3 Desember 2026)
+
+Lihat `BASELINE.md` untuk tabel lengkap; dihasilkan `python3 evaluate.py
+--report`. Ringkasnya, dari 6 kombinasi seri-horizon:
+
+- Naif+drift mengalahkan naif pada RMSE di **0 dari 6** kombinasi.
+- p Diebold-Mariano dua sisi terkecil **0,874**. Tidak ada yang mendekati 0,05.
+- R² ruang return: negatif untuk naif di hampir semua kombinasi, dan positif
+  tetapi sangat kecil (0,003-0,015) untuk naif+drift pada `lm_pegadaian`.
+- Simpangan baku return harian: 1,015% (`pluang`), 0,952% (`lm_pegadaian`),
+  1,144% (`lm_antam`).
+
+Dua temuan yang mengubah cara §9.5 harus dibaca:
+
+1. **Akurasi arah naif+drift selalu sama persis dengan proporsi hari naik.**
+   Drift emas positif, jadi model itu selalu meramalkan "naik" dan benar tepat
+   pada hari-hari yang naik. Ini bukti empiris bahwa ambang 50% akan menyesatkan.
+
+2. **Hari datar banyak, dan harus dilaporkan.** Pada horizon 1 hari, 11,0%
+   (`pluang`), 21,8% (`lm_pegadaian`) dan 20,6% (`lm_antam`) pasangan tidak
+   bergerak sama sekali: harga fisik sering ditahan sehari penuh. Karena hari
+   datar dihitung sebagai "tidak naik", proporsi hari naik `lm_pegadaian`
+   hanya 40,29% pada horizon 1 hari walau harganya naik 25,6% sepanjang
+   periode. Setiap klaim arah di M4 dinilai terhadap ketiga angka (naik,
+   datar, turun), bukan satu.
+
+Kesimpulan untuk M4: titik ramalan harian tidak punya ruang perbaikan yang
+dapat dibuktikan. Yang dikerjakan adalah intervalnya (§9.3 butir 2).
 
 ### 9.6 Validasi
 
