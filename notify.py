@@ -8,6 +8,8 @@ Aturan yang diterapkan:
   - Jam tenang 22.00-06.00 WIB: tidak mengirim, dan patokan tidak diperbarui,
     sehingga gerakan selama jam tenang tergabung ke notifikasi pertama setelahnya.
   - Dua siklus gagal berurutan memicu notifikasi kesehatan (PRD §6.3).
+  - Ramalan harian dikirim sekali sehari setelah jam 8 WIB (PRD §9.7), dengan
+    penafian bahwa ini bukan saran keuangan.
 
 Patokan dan penghitung kegagalan disimpan di data/notify_state.json, karena
 runner GitHub Actions tidak punya memori antar siklus. File itu ikut di-commit.
@@ -31,6 +33,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+import forecast
 import store
 
 STATE_PATH = os.path.join("data", "notify_state.json")
@@ -43,6 +46,11 @@ COOLDOWN = timedelta(minutes=30)
 QUIET_START_WIB = 22       # inklusif
 QUIET_END_WIB = 6          # eksklusif
 FAIL_STREAK_ALERT = 2
+# Ramalan dikirim sekali sehari, tidak tiap siklus: harga logam mulia hanya
+# berubah sekali sehari, jadi ramalan tiap 30 menit akan mengulang angka yang
+# sama. Jam 8 WIB dipilih karena situs sumber biasanya sudah memperbarui
+# harga pagi.
+FORECAST_HOUR_WIB = 8
 WIB = timezone(timedelta(hours=7))
 TROY_OZ_GRAM = 31.1034768
 API_TIMEOUT = 20
@@ -176,6 +184,7 @@ def load_state(path=STATE_PATH):
     s.setdefault("fail_streak", 0)
     s.setdefault("fail_alerted", False)
     s.setdefault("last_sent", None)
+    s.setdefault("last_forecast", None)
     return s
 
 
@@ -195,6 +204,14 @@ def save_state(state, path=STATE_PATH):
 def in_quiet_hours(now):
     h = now.astimezone(WIB).hour
     return h >= QUIET_START_WIB or h < QUIET_END_WIB
+
+
+def forecast_due(state, now):
+    """Sudah waktunya kirim ramalan harian?"""
+    local = now.astimezone(WIB)
+    if in_quiet_hours(now) or local.hour < FORECAST_HOUR_WIB:
+        return False
+    return state.get("last_forecast") != local.strftime("%Y-%m-%d")
 
 
 def cooldown_active(state, now, biggest_move):
@@ -373,7 +390,18 @@ def run(conn, failures=(), now=None, sender=None, state_path=STATE_PATH,
         state["fail_alerted"] = False
         health = None
 
-    for kind, body in (("kesehatan", health), ("harga", text)):
+    fc = None
+    if forecast_due(state, now):
+        try:
+            fc = forecast.message(conn)
+            if fc is None:
+                out.append("ramalan dilewati: riwayat belum cukup")
+        except Exception as e:
+            # Ramalan gagal tidak boleh menjatuhkan notifikasi harga.
+            out.append("ramalan GAGAL dihitung: %s" % e)
+
+    for kind, body in (("kesehatan", health), ("harga", text),
+                       ("ramalan", fc)):
         if not body:
             continue
         if sender is None:
@@ -385,6 +413,8 @@ def run(conn, failures=(), now=None, sender=None, state_path=STATE_PATH,
             if kind == "harga":
                 state["series"].update(new_base)
                 state["last_sent"] = now.isoformat()
+            elif kind == "ramalan":
+                state["last_forecast"] = now.astimezone(WIB).strftime("%Y-%m-%d")
         except NotifyError as e:
             # Patokan dan tanda kesehatan tidak diperbarui, jadi siklus
             # berikutnya mencoba mengirim lagi.

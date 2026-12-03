@@ -474,7 +474,50 @@ Hanya dua komponen, dan keduanya sederhana:
    cakupan empiris **94,0% untuk interval 95%** — terkalibrasi baik — dan MAE
    terendah di antara semua model (30,33).
 
-Output yang dikirim ke pengguna adalah rentang dari GARCH, dengan titik tengah
+#### 9.3a Koreksi terukur: GARCH-t ditolak pada data kita (3 Desember 2026)
+
+Butir 2 di atas diuji dan **gagal pada data Indonesia**. Lima metode interval
+dibandingkan walk-forward pada tiga seri, dua horizon dan dua tingkat
+kepercayaan. Peringkat menurut rata-rata selisih mutlak cakupan dari nominal:
+
+| Peringkat | Metode | Rata-rata selisih mutlak |
+|---|---|---|
+| 1 | EWMA(0,94) + koreksi rasio varians | 2,81 pp |
+| 2 | sd tak-syarat + koreksi rasio varians | 2,98 pp |
+| 3 | GARCH(1,1) + filtered historical simulation + rasio | 4,81 pp |
+| 4 | Kuantil historis h hari | 4,92 pp |
+| 5 | **GARCH(1,1)-t seperti butir 2** | **8,06 pp** |
+
+Kasus terburuknya: interval 80% untuk `lm_pegadaian` horizon 7 hari hanya
+mencakup **57,72%**, kurang 22,28 pp.
+
+**Penyebabnya bukan GARCH, melainkan asumsi Student-t-nya.** Harga emas fisik
+sering ditahan sehari penuh, sehingga 11%-22% return hariannya **tepat nol**
+(§9.5a). Itu bukan distribusi kontinu. MLE menanggapi lonjakan massa di nol itu
+dengan nu 2,7-3,3, dan Student-t terstandar dengan nu sekecil itu punya kuantil
+**tengah** yang lebih sempit daripada normal: t_ppf_unit(0,9; nu=3,3) = 1,005
+sementara normalnya 1,282. Interval 80% karena itu 22% terlalu sempit.
+
+Aldemir dkk. tidak salah; datanya berbeda. Mereka memakai harga spot yang
+bergerak setiap hari perdagangan, tanpa lonjakan massa di nol.
+
+**Keputusan: rentang yang dikirim ke pengguna memakai EWMA(0,94) dengan
+koreksi rasio varians dan kuantil normal.** Kode GARCH tetap ada di `garch.py`
+karena laporan membandingkannya setiap minggu; bila suatu saat ia menang,
+laporan akan menunjukkannya.
+
+#### 9.3b Koreksi rasio varians
+
+Return harian berautokorelasi lag-1 sekitar **+0,145** pada kedua seri panjang.
+Akibatnya varians return 7 hari adalah **1,25 kali** h x varians harian, bukan
+1,00 kali. Penskalaan sqrt(h) yang lazim karena itu meremehkan volatilitas 7
+hari sekitar 12%, dan tanpa koreksi **setiap** metode kurang-cakup pada horizon
+7 hari sekitar 6-9 pp.
+
+Rasio itu diestimasi dari data latih saja, lalu lebar interval dikalikan
+akarnya. Ini satu-satunya koreksi yang memperbaiki semua metode sekaligus.
+
+Output yang dikirim ke pengguna adalah rentang EWMA+rasio, dengan titik tengah
 dari naif + drift.
 
 ### 9.4 Model yang ditolak, beserta alasannya
@@ -517,7 +560,7 @@ ETS adalah kandidat pertama, dan harus tetap lolos §9.5.
 |---|---|
 | MAE / RMSE | Harus lebih kecil daripada naif + drift, dan harus lolos uji Diebold–Mariano dua sisi pada p < 0,05 |
 | Akurasi arah | Harus melebihi **proporsi hari naik**, bukan 50% |
-| Cakupan interval | Target 95% aktual untuk interval 95%, mengikuti tolok ukur GARCH 94,0% |
+| Cakupan interval | Target 95% aktual untuk interval 95%, mengikuti tolok ukur GARCH 94,0%. **Interval 80% diuji terpisah:** metode yang hampir tepat pada 95% bisa salah 20 pp pada 80%, dan menguji satu tingkat saja akan melewatkan itu |
 | R² ruang return | Harus positif. Semua model pada Aldemir dkk. gagal di sini |
 
 **Koreksi penting terhadap rencana awal:** ambang akurasi arah bukan 50%.

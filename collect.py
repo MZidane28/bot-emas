@@ -64,7 +64,7 @@ def _rate_fetched_recently(conn):
     return datetime.now(timezone.utc) - last < RATE_MIN_INTERVAL
 
 
-def _collect_rates(conn, notes, failures, force):
+def _collect_rates(conn, notes, failures, force, csv_path=store.CSV_PATH):
     if _rate_fetched_recently(conn) and not force:
         notes.append("kurs dilewati: belum satu jam sejak pengambilan terakhir")
         return
@@ -76,20 +76,20 @@ def _collect_rates(conn, notes, failures, force):
             rates = [r._replace(note="selisih antar sumber >1%% (%s)" % spread)
                      for r in rates]
             failures.append("kurs: sumber tidak sepakat (%s)" % spread)
-        store.save(conn, rates)
+        store.save(conn, rates, csv_path=csv_path)
         notes.append("kurs " + ", ".join(
             "%s=%.2f" % (r.source, r.value) for r in rates))
     except sources.FetchError as e:
         failures.append("kurs: %s" % e)
 
 
-def _collect_lm(conn, notes, failures):
+def _collect_lm(conn, notes, failures, csv_path=store.CSV_PATH):
     try:
         lm = sources.fetch_lm()
     except sources.FetchError as e:
         failures.append("LM: %s" % e)
         return
-    saved, flagged = store.save(conn, lm)
+    saved, flagged = store.save(conn, lm, csv_path=csv_path)
     notes.append("harga harian: %d baris tersimpan, %d ditandai" % (saved, flagged))
 
     # Laporkan tiap kolom terpisah. Kolom yang tersedia berbeda menurut tanggal,
@@ -108,8 +108,13 @@ def _collect_lm(conn, notes, failures):
             (one or kilo or list(rows.values())[0]).note))
 
 
-def _catchup(conn, notes, failures):
-    """Ambil tanggal yang terlewat dalam seminggu terakhir."""
+def _catchup(conn, notes, failures, csv_path=store.CSV_PATH):
+    """Ambil tanggal yang terlewat dalam seminggu terakhir.
+
+    csv_path dapat diarahkan. Tanpa itu, tes yang memanggil fungsi ini menulis
+    ke data/observations.csv yang sesungguhnya; itu pernah terjadi dan
+    menyuntik tiga baris palsu ke riwayat.
+    """
     # Halaman riwayat untuk hari ini membalas HTTP 307, jadi berhenti di kemarin.
     end = date.today() - timedelta(days=1)
     todo = store.missing_dates(conn, end - timedelta(days=CATCHUP_DAYS - 1), end)
@@ -122,32 +127,32 @@ def _catchup(conn, notes, failures):
         try:
             # current=False: data lampau memang tua, jangan ditandai basi.
             saved, flagged = store.save(conn, sources.fetch_lm(date=d),
-                                        current=False)
+                                        current=False, csv_path=csv_path)
             notes.append("susulan %s: %d baris tersimpan, %d ditandai"
                          % (d, saved, flagged))
         except sources.FetchError as e:
             failures.append("susulan %s: %s" % (d, e))
 
 
-def run(conn, force_lm=False, force_rate=False):
+def run(conn, force_lm=False, force_rate=False, csv_path=store.CSV_PATH):
     """Jalankan satu siklus. Kembalikan (daftar_pesan, daftar_kegagalan)."""
     notes, failures = [], []
 
     # Spot: tiap siklus. Sumbernya tanpa batas kuota.
     try:
         obs = sources.fetch_spot()
-        store.save(conn, [obs])
+        store.save(conn, [obs], csv_path=csv_path)
         notes.append("spot XAU/USD %.2f" % obs.value)
     except sources.FetchError as e:
         failures.append("spot: %s" % e)
 
-    _collect_rates(conn, notes, failures, force_rate)
+    _collect_rates(conn, notes, failures, force_rate, csv_path)
 
     # Harga logam mulia: sekali sehari, karena memang hanya berubah sekali sehari.
     if force_lm or not _lm_already_today(conn):
-        _collect_lm(conn, notes, failures)
+        _collect_lm(conn, notes, failures, csv_path)
 
-    _catchup(conn, notes, failures)
+    _catchup(conn, notes, failures, csv_path)
 
     return notes, failures
 

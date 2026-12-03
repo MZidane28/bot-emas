@@ -11,15 +11,15 @@ gratis 2.000 menit per bulan sekitar hari ke-21.
 
 ## Status
 
-**M1, M2, M3 selesai** — pengambilan data, validasi, penyimpanan, notifikasi
-Telegram, dan evaluasi baseline ramalan. Belum ada ramalan harga.
+**M1-M4 selesai** — pengambilan data, validasi, penyimpanan, notifikasi
+Telegram, evaluasi baseline, dan ramalan dengan interval ketidakpastian.
 
 | Tahap | Isi | Status |
 |---|---|---|
 | M1 | Ambil data, validasi, SQLite | selesai |
 | M2 | Notifikasi Telegram, aturan kebisingan, health check | selesai |
 | M3 | Pengumpulan riwayat berjalan, baseline naif dievaluasi | selesai |
-| M4 | Model ramalan, laporan akurasi walk-forward | belum |
+| M4 | Model ramalan, laporan akurasi walk-forward | selesai |
 
 ## Menjalankan
 
@@ -49,10 +49,17 @@ Kirim satu pesan uji ke Telegram:
 python3 notify.py --test
 ```
 
-Evaluasi baseline ramalan dan tulis ulang `BASELINE.md`:
+Evaluasi baseline dan cakupan interval, tulis ulang `BASELINE.md` dan
+`data/coverage.json` (butuh ~75 detik):
 
 ```bash
 python3 evaluate.py --report
+```
+
+Lihat ramalan sekarang:
+
+```bash
+python3 forecast.py
 ```
 
 Backfill riwayat, dijalankan sekali saja:
@@ -90,7 +97,10 @@ karena ia mengubah baris yang sudah ada.
 | `store.py` | Skema SQLite dan pemeriksaan integritas |
 | `collect.py` | Satu siklus: ambil, validasi, simpan, notifikasi |
 | `notify.py` | Notifikasi Telegram: ambang, cooldown, jam tenang, health check |
-| `evaluate.py` | Evaluasi walk-forward baseline naif dan naif+drift |
+| `evaluate.py` | Evaluasi walk-forward: baseline titik dan cakupan interval |
+| `garch.py` | GARCH(1,1)-t, Nelder-Mead, kuantil t dan normal, FHS. Semua tanpa dependensi |
+| `forecast.py` | Ramalan titik dan rentang yang dikirim ke pengguna |
+| `data/coverage.json` | Cakupan interval terukur, dibaca `forecast.py` |
 | `BASELINE.md` | Hasil evaluasi baseline, dihasilkan `evaluate.py --report` |
 | `backfill.py` | Tarik riwayat harian sejak 22 Februari 2023 |
 | `test_bot.py` | Pemeriksaan mandiri berbasis assert, termasuk parser terhadap HTML nyata |
@@ -198,7 +208,54 @@ membaca alasannya.
    bertumpang tindih, jadi galatnya berkorelasi. Tanpa koreksi, p terlalu kecil
    dan keunggulan palsu terlihat signifikan.
 
-## Baseline ramalan
+17. **Tes tidak boleh memanggil fungsi `collect.py` tanpa `csv_path`.** Pernah
+   terjadi: `test_catchup_*` memanggil `collect._catchup` dengan csv_path
+   bawaan, dan tiga baris bernilai 2.000.000 dengan `source='uji'` masuk ke
+   riwayat `pluang` yang di-commit. Akibatnya volatilitas terukur naik dari
+   1,015% ke 1,242% dan sigma satu-langkah GARCH meledak ke 7,955%.
+   `test_csv_has_no_foreign_sources` menjaga ini sekarang.
+
+18. **Penskalaan sqrt(h) salah di seri ini.** Autokorelasi lag-1 sekitar +0,145
+   membuat varians 7 hari 1,25 kali h x varians harian. Tanpa koreksi rasio
+   varians, setiap metode interval kurang-cakup 6-9 pp pada horizon 7 hari.
+
+19. **Interval 80% harus diuji terpisah dari 95%.** GARCH-t hampir tepat pada
+   95% (-1,55 pp) tetapi salah 22,28 pp pada 80%. Menguji satu tingkat saja
+   akan melewatkan kegagalan itu sepenuhnya.
+
+20. **nu Student-t yang sangat rendah (2,7-3,3) adalah gejala, bukan hasil.**
+   Ia muncul karena 11%-22% return harian tepat nol. t terstandar dengan nu
+   sekecil itu punya kuantil tengah LEBIH SEMPIT daripada normal, jadi
+   intervalnya menyempit justru saat seharusnya melebar.
+
+21. **`garch.filter_var` wajib dipakai di antara pemasangan ulang.** Cakupan
+   walk-forward memasang GARCH tiap 25 origin demi biaya, tetapi varians
+   bersyaratnya harus tetap dijalankan maju. Memakai `next_var` dari saat
+   pemasangan akan membekukan sigma puluhan hari dan membuat angka cakupannya
+   tidak berarti.
+
+## Ramalan
+
+Titik ramalan: naif + drift. Rentang: **EWMA(0,94) dengan koreksi rasio
+varians**, kuantil normal. Metode rentang itu **dipilih dari pengukuran**, bukan
+dari asumsi: lima metode dibandingkan walk-forward atas tiga seri, dua horizon
+dan dua tingkat kepercayaan, dan peringkatnya ada di [BASELINE.md](BASELINE.md).
+
+GARCH(1,1) dengan inovasi Student-t, yang semula ditetapkan PRD §9.3, adalah
+yang **terburuk** dari lima: rata-rata selisih cakupan 8,06 pp, dengan kasus
+terburuk interval 80% yang hanya mencakup 57,72%. Penyebabnya bukan GARCH,
+melainkan asumsi Student-t-nya. Harga emas fisik sering ditahan sehari penuh,
+jadi 11%-22% return hariannya tepat nol; MLE menanggapi lonjakan massa di nol
+itu dengan nu 2,7-3,3, dan Student-t terstandar dengan nu sekecil itu punya
+kuantil **tengah** lebih sempit daripada normal. Kodenya tetap ada di
+`garch.py` karena laporan mingguan membandingkannya; kalau suatu saat ia
+menang, laporan akan menunjukkannya.
+
+Ramalan dikirim sekali sehari setelah jam 8 WIB, selalu sebagai rentang,
+selalu menyertakan cakupan empiris yang terukur apa adanya, dan selalu
+menyertakan penafian bahwa ini bukan saran keuangan.
+
+## Baseline titik
 
 Hasil terukur ada di [BASELINE.md](BASELINE.md). Ringkasnya: dari 6 kombinasi
 seri-horizon, naif+drift tidak mengalahkan naif pada satu pun, dan p

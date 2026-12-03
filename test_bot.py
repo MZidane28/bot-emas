@@ -15,6 +15,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import collect
 import evaluate
+import forecast
+import garch
 import notify
 import sources
 import store
@@ -717,7 +719,7 @@ def test_catchup_fetches_only_missing_recent_dates():
     collect.time.sleep = lambda s: None
     try:
         notes, failures = [], []
-        collect._catchup(conn, notes, failures)
+        collect._catchup(conn, notes, failures, csv_path=None)
     finally:
         sources.fetch_lm, collect.time.sleep = real_fetch, real_sleep
 
@@ -726,6 +728,250 @@ def test_catchup_fetches_only_missing_recent_dates():
     assert set(asked) <= missing, (asked, missing)
     # Hari ini tidak boleh diminta: halaman riwayat hari ini membalas HTTP 307.
     assert today not in asked, asked
+
+
+def test_csv_has_no_foreign_sources():
+    """Penjaga agar tes tidak pernah lagi menulis ke CSV produksi.
+
+    Pernah terjadi: tes susulan memanggil collect._catchup tanpa mengarahkan
+    csv_path, dan tiga baris bernilai 2.000.000 dengan source 'uji' masuk ke
+    riwayat pluang. Akibatnya volatilitas terukur naik dari 1,015% ke 1,242%
+    dan sigma satu-langkah GARCH meledak ke 7,955%.
+    """
+    path = os.path.join(HERE, "data", "observations.csv")
+    if not os.path.exists(path):
+        return
+    allowed = {"gold-api", "fxratesapi", "open.er-api",
+               "harga-emas.org/home", "harga-emas.org/history"}
+    import csv as _csv
+    with open(path, encoding="utf-8") as f:
+        bad = sorted({r["source"] for r in _csv.DictReader(f)
+                      if r["source"] not in allowed})
+    assert not bad, "sumber tak dikenal di CSV produksi: %s" % bad
+
+
+# --- numerik GARCH (PRD §9.3) -----------------------------------------------
+
+def test_garch_quantiles_match_published_tables():
+    """Numerik sendiri harus diuji terhadap nilai luar, bukan terhadap dirinya."""
+    for nu, want in ((1, 12.7062), (5, 2.5706), (10, 2.2281), (30, 2.0423)):
+        got = garch.t_ppf(0.975, nu)
+        assert abs(got - want) < 2e-3, (nu, got, want)
+    # nu besar harus menuju normal.
+    assert abs(garch.t_ppf(0.975, 1e6) - 1.959964) < 1e-3
+    for q, want in ((0.975, 1.959964), (0.995, 2.575829), (0.9, 1.281552)):
+        assert abs(garch.norm_ppf(q) - want) < 1e-5, (q, want)
+    # CDF dan PPF harus saling membalik.
+    for nu in (3.0, 8.0, 50.0):
+        for q in (0.05, 0.5, 0.9, 0.99):
+            assert abs(garch.t_cdf(garch.t_ppf(q, nu), nu) - q) < 1e-6, (nu, q)
+
+
+def test_garch_standardized_t_has_unit_variance():
+    # Kalau ini salah, interval melebar atau menyempit dengan faktor
+    # sqrt(nu/(nu-2)) tanpa alasan.
+    nu = 6.0
+    n, lo, hi = 20000, -40.0, 40.0
+    w = (hi - lo) / n
+    tot = var = 0.0
+    for i in range(n):
+        z = lo + (i + 0.5) * w
+        p = math.exp(garch.t_logpdf_unit(z, nu)) * w
+        tot += p
+        var += z * z * p
+    assert abs(tot - 1.0) < 1e-3, tot
+    assert abs(var - 1.0) < 2e-2, var
+
+
+def test_nelder_mead_finds_known_minimum():
+    f = lambda x: (x[0] - 3.0) ** 2 + (x[1] + 1.5) ** 2 + 7.0
+    x, v = garch.nelder_mead(f, [0.0, 0.0])
+    assert abs(x[0] - 3.0) < 1e-3 and abs(x[1] + 1.5) < 1e-3, x
+    assert abs(v - 7.0) < 1e-6, v
+
+
+def _sim_garch(n, omega=1e-6, alpha=0.10, beta=0.85, seed=3):
+    import random
+    rnd = random.Random(seed)
+    v = omega / (1.0 - alpha - beta)
+    out = []
+    for _ in range(n):
+        e = math.sqrt(v) * rnd.gauss(0.0, 1.0)
+        out.append(e)
+        v = omega + alpha * e * e + beta * v
+    return out
+
+
+def test_garch_fit_recovers_simulated_parameters():
+    # MLE tulisan sendiri harus mengembalikan parameter yang dipakai membuat
+    # datanya. Tanpa uji ini, fit bisa selalu berhenti di tepi dan tidak ada
+    # yang tahu.
+    p = garch.fit(_sim_garch(3000))
+    assert 0.03 < p["alpha"] < 0.20, p["alpha"]
+    assert 0.72 < p["beta"] < 0.94, p["beta"]
+    assert abs(p["persistence"] - 0.95) < 0.07, p["persistence"]
+    assert p["nu"] > 4.0, p["nu"]        # inovasi normal: nu harus besar
+
+
+def test_garch_forecast_var_converges_to_unconditional():
+    p = garch.fit(_sim_garch(600))
+    # Varians rata-rata per hari harus menuju varians tak-syarat saat h besar.
+    per_day = garch.forecast_var(p, 500) / 500.0
+    assert abs(per_day / p["s2"] - 1.0) < 0.15, (per_day, p["s2"])
+    # dan harus naik monoton terhadap h.
+    vals = [garch.forecast_var(p, h) for h in (1, 2, 5, 10)]
+    assert vals == sorted(vals), vals
+
+
+def test_garch_interval_widens_with_horizon_and_level():
+    p = garch.fit(_sim_garch(600))
+    w = {}
+    for h in (1, 7):
+        for level in (0.80, 0.95):
+            lo, mid, hi = garch.interval(p, 1000.0, h, level)
+            assert lo < mid < hi, (h, level, lo, mid, hi)
+            w[(h, level)] = hi - lo
+    assert w[(1, 0.95)] > w[(1, 0.80)], w
+    assert w[(7, 0.80)] > w[(1, 0.80)], w
+
+
+def test_garch_fhs_interval_brackets_point_and_is_reproducible():
+    p = garch.fit(_sim_garch(600))
+    a = garch.interval_fhs(p, 1000.0, 7, 0.95, paths=400, seed=1)
+    b = garch.interval_fhs(p, 1000.0, 7, 0.95, paths=400, seed=1)
+    assert a == b, "seed tetap harus menghasilkan angka sama"
+    assert a[0] < a[1] < a[2], a
+    c = garch.interval_fhs(p, 1000.0, 7, 0.80, paths=400, seed=1)
+    assert (a[2] - a[0]) > (c[2] - c[0]), (a, c)
+
+
+def test_garch_filter_var_advances_volatility():
+    # filter_var harus menjalankan varians bersyarat maju. Kalau tidak, cakupan
+    # walk-forward memakai sigma yang membeku puluhan hari.
+    rets = _sim_garch(400)
+    p = garch.fit(rets[:300])
+    v300 = garch.filter_var(p, rets[:300])["next_var"]
+    v400 = garch.filter_var(p, rets[:400])["next_var"]
+    assert v300 != v400, (v300, v400)
+    # Satu guncangan besar harus menaikkan sigma hari berikutnya.
+    shocked = garch.filter_var(p, rets[:300] + [0.20])["next_var"]
+    assert shocked > v300 * 2, (shocked, v300)
+
+
+# --- interval: rasio varians dan kalibrasi ----------------------------------
+
+def _walk(n, step=0.0, sd=0.01, seed=5, ar=0.0):
+    """Jalan harga harian berurutan, opsional dengan autokorelasi AR(1)."""
+    import random
+    rnd = random.Random(seed)
+    base, v, prev = date(2024, 1, 1), 1000.0, 0.0
+    out = [(base, v)]
+    for i in range(1, n):
+        e = rnd.gauss(0.0, sd)
+        r = step + e + ar * prev
+        prev = e
+        v *= (1.0 + r)
+        out.append((base + timedelta(days=i), v))
+    return out
+
+
+def test_var_ratio_one_without_autocorrelation_above_one_with():
+    plain = _walk(1500)
+    assert evaluate.var_ratio(plain, 1) == 1.0
+    assert abs(evaluate.var_ratio(plain, 7) - 1.0) < 0.12, \
+        evaluate.var_ratio(plain, 7)
+    # Autokorelasi positif harus menaikkan rasio di atas 1: inilah yang
+    # membuat penskalaan sqrt(h) meremehkan volatilitas 7 hari.
+    corr = _walk(1500, ar=0.4)
+    assert evaluate.var_ratio(corr, 7) > 1.2, evaluate.var_ratio(corr, 7)
+
+
+def test_hist_quantiles_are_empirical_order_statistics():
+    series = _walk(400)
+    by = dict(series)
+    rets = sorted((by[d + timedelta(days=1)] - y) / y for d, y in series
+                  if d + timedelta(days=1) in by)
+    lo, hi = evaluate.hist_quantiles(series, 1, 0.80)
+    assert lo == rets[int(round(0.10 * (len(rets) - 1)))], lo
+    assert hi == rets[int(round(0.90 * (len(rets) - 1)))], hi
+
+
+def test_coverage_is_calibrated_on_clean_random_walk():
+    # Uji ujung-ke-ujung: pada jalan acak tanpa lonjakan nol dan tanpa
+    # autokorelasi, metode yang dipakai produksi harus mendekati nominalnya.
+    series = _walk(400, sd=0.01)
+    cov = evaluate.coverage(series, 1, 0.95, refit_every=200, min_train=100)
+    assert cov, "tidak ada hasil"
+    got = cov[forecast.METHOD]["coverage"]
+    assert abs(got - 0.95) < 0.05, got
+    cov80 = evaluate.coverage(series, 1, 0.80, refit_every=200, min_train=100)
+    assert abs(cov80[forecast.METHOD]["coverage"] - 0.80) < 0.07, cov80
+
+
+# --- ramalan (PRD §9.7) -----------------------------------------------------
+
+def _forecast_conn():
+    conn = store.connect(":memory:", csv_path=None)
+    rows = []
+    for d, v in _walk(200, step=0.0005, sd=0.008):
+        iso = d.strftime("%Y-%m-%d")
+        rows.append(sources.Obs(iso + "T00:00:00+00:00", iso, "uji",
+                                "lm_pegadaian", 1.0, v * 2000.0, "IDR", None))
+    store.save(conn, rows, current=False, csv_path=None)
+    return conn
+
+
+def test_forecast_intervals_ordered_and_nested():
+    f = forecast.forecast(_forecast_conn())
+    assert f, "ramalan kosong"
+    for h in ("1", "7"):
+        row = f["horizons"][h]
+        lo80, hi80 = row["interval"]["0.8"]
+        lo95, hi95 = row["interval"]["0.95"]
+        assert lo95 < lo80 < row["titik"] < hi80 < hi95, (h, row)
+    # Horizon lebih panjang harus lebih lebar.
+    w1 = f["horizons"]["1"]["interval"]["0.95"]
+    w7 = f["horizons"]["7"]["interval"]["0.95"]
+    assert (w7[1] - w7[0]) > (w1[1] - w1[0]), (w1, w7)
+
+
+def test_forecast_message_states_disclaimer_and_method():
+    # PRD §9.7: selalu rentang, selalu akurasi historis apa adanya, selalu
+    # penafian. Pesan tanpa penafian tidak boleh pernah terkirim.
+    msg = forecast.message(_forecast_conn())
+    assert msg, "pesan kosong"
+    assert forecast.DISCLAIMER in msg, msg
+    for want in ("80%", "95%", "1 hari ke depan", "7 hari ke depan",
+                 "naif + drift", "tidak punya daya prediksi"):
+        assert want in msg, (want, msg)
+
+
+def test_forecast_needs_enough_history():
+    conn = store.connect(":memory:", csv_path=None)
+    for d, v in _walk(20):
+        iso = d.strftime("%Y-%m-%d")
+        store.save(conn, [sources.Obs(iso + "T00:00:00+00:00", iso, "uji",
+                                      "lm_pegadaian", 1.0, v * 2000.0, "IDR",
+                                      None)], current=False, csv_path=None)
+    assert forecast.forecast(conn) is None
+    assert forecast.message(conn) is None
+
+
+def test_notify_forecast_sent_once_per_day_after_eight_wib():
+    conn = _forecast_conn()
+    sink, path = _Sink(), _state_path()
+    # Sebelum jam 8 WIB: belum.
+    notify.run(conn, sender=sink, now=_at(7), state_path=path)
+    assert not any("Ramalan" in m for m in sink.sent), sink.sent
+    # Jam 9 WIB: terkirim.
+    notify.run(conn, sender=sink, now=_at(9), state_path=path)
+    fc = [m for m in sink.sent if "Ramalan" in m]
+    assert len(fc) == 1, sink.sent
+    # Siklus berikutnya pada hari yang sama: tidak diulang.
+    notify.run(conn, sender=sink, now=_at(10), state_path=path)
+    assert len([m for m in sink.sent if "Ramalan" in m]) == 1, sink.sent
+    # Jam tenang: tidak dikirim walau tanggalnya sudah berganti.
+    assert not notify.forecast_due(notify.load_state(path), _at(23))
 
 
 def main():

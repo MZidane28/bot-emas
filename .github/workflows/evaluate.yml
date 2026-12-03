@@ -1,0 +1,41 @@
+name: evaluate
+
+on:
+  schedule:
+    # Sekali seminggu, Senin 01.00 UTC. Bukan tiap siklus: satu laporan penuh
+    # memakan ~75 detik CPU karena memasang GARCH puluhan kali dan
+    # menyimulasikan ribuan jalur. Pada repo privat itu tertagih ~2 menit per
+    # jalan; sekali seminggu berarti ~8 menit/bulan, sementara tiap 30 menit
+    # akan berarti ~2.880 menit dan melewati kuota gratis sendirian.
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: evaluate
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Tidak ada langkah install: bot ini hanya memakai standard library.
+      - name: Evaluasi baseline dan cakupan interval
+        run: python3 evaluate.py --report
+
+      - name: Simpan laporan kembali ke repo
+        run: |
+          if [ -z "$(git status --porcelain -- BASELINE.md data/coverage.json)" ]; then
+            echo "laporan tidak berubah"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add BASELINE.md data/coverage.json
+          git commit -m "eval: laporan baseline $(date -u +%Y-%m-%d)"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
