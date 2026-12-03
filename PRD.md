@@ -290,11 +290,11 @@ berubah.
 
 ```
 GitHub Actions (cron, tiap 15 menit)
-  -> fetch spot                 -> validasi -> SQLite
-  -> fetch kurs (tiap jam saja) -> validasi -> SQLite
-  -> fetch Antam (1x/hari pagi) -> validasi -> SQLite
+  -> fetch spot                 -> validasi -> CSV
+  -> fetch kurs (tiap jam saja) -> validasi -> CSV
+  -> fetch harga LM (1x/hari)   -> validasi -> CSV
   -> evaluasi aturan notifikasi -> Telegram Bot API
-  -> commit SQLite kembali ke repo
+  -> commit data/observations.csv kembali ke repo
 ```
 
 **Mengapa GitHub Actions:** gratis, selalu hidup, tanpa server untuk dirawat.
@@ -326,7 +326,27 @@ Peringatan: angka 0,03% itu satu sampel pada hari tenang. Rupiah dapat bergerak
 jauh lebih besar saat gejolak, dan pada hari seperti itu kurs yang tertinggal
 akan memunculkan lompatan harga palsu. Karena itu umur kurs selalu ditampilkan.
 
-### 8.2 Skema data
+### 8.2 Bentuk penyimpanan
+
+**Diperbarui 3 Desember 2026.** Rencana awal meng-commit basis data SQLite ke
+repo. Itu dibatalkan sebelum commit pertama karena akan merusak repo.
+
+SQLite berbentuk biner, sehingga git menyimpan blob baru utuh setiap commit.
+Basis data sudah berukuran 6,1 MB setelah backfill, dan siklus 15 menit
+menghasilkan sekitar 2.880 commit per bulan. Pertumbuhannya beberapa gigabyte
+per bulan, sementara GitHub mulai memperingatkan di atas 1 GB.
+
+Sumber kebenaran sekarang `data/observations.csv`, berkas teks yang hanya
+ditambah di akhir. SQLite dibangun di memori dari CSV setiap program jalan.
+
+Terukur: lima siklus berurutan menambah **3 KiB** ke repo, sekitar 0,6 KiB per
+siklus, atau sekitar 1,7 MB per bulan. Seluruh repo termasuk 24.342 baris data
+berukuran 230 KiB terkompresi.
+
+`gold.db` diabaikan git dan hanya turunan untuk analisis manual
+(`python3 collect.py --rebuild-db`).
+
+### 8.3 Skema data
 
 Satu tabel observasi:
 
@@ -342,7 +362,7 @@ sumber baru ditambahkan.
 
 Tabel kedua mencatat notifikasi terkirim, agar aturan §6.1 punya acuan.
 
-### 8.3 Rahasia
+### 8.4 Rahasia
 
 `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` disimpan sebagai GitHub Actions
 Secrets. Untuk pengembangan lokal, keduanya dibaca dari `.env` yang wajib

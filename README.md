@@ -38,6 +38,27 @@ Backfill riwayat, dijalankan sekali saja:
 python3 backfill.py --delay 1.5
 ```
 
+Bangun gold.db untuk kueri SQL manual, kapan pun diperlukan:
+
+```bash
+python3 collect.py --rebuild-db
+```
+
+## Mengapa CSV, bukan SQLite, yang di-commit
+
+SQLite berbentuk biner, sehingga git menyimpan blob baru utuh setiap commit.
+Dengan siklus 15 menit, yaitu sekitar 2.880 commit per bulan dikali basis data
+6 MB, repo akan tumbuh beberapa gigabyte per bulan dan melewati batas peringatan
+GitHub dalam hitungan hari.
+
+CSV hanya ditambah di akhir, jadi git menyimpan selisihnya saja. Terukur: lima
+siklus berurutan menambah **3 KiB**, sekitar 0,6 KiB per siklus, atau sekitar
+1,7 MB per bulan. Seluruh repo termasuk 24.342 baris data berukuran 230 KiB
+terkompresi.
+
+`--revalidate` adalah satu-satunya operasi yang menulis ulang seluruh CSV,
+karena ia mengubah baris yang sudah ada.
+
 ## Isi
 
 | Berkas | Isi |
@@ -48,7 +69,8 @@ python3 backfill.py --delay 1.5
 | `backfill.py` | Tarik riwayat harian sejak 22 Februari 2023 |
 | `test_bot.py` | Pemeriksaan mandiri berbasis assert, termasuk parser terhadap HTML nyata |
 | `testdata/` | Salinan HTML nyata untuk menguji parser tanpa jaringan |
-| `gold.db` | Basis data, di-commit supaya riwayat bertahan antar jalannya GitHub Actions |
+| `data/observations.csv` | **Sumber kebenaran.** Teks yang hanya ditambah di akhir, di-commit ke git |
+| `gold.db` | Turunan untuk analisis manual. Diabaikan git; bangun dengan `python3 collect.py --rebuild-db` |
 
 ## Data yang dikumpulkan
 
