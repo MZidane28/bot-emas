@@ -7,7 +7,7 @@ on:
     # menyimulasikan ribuan jalur. Pada repo privat itu tertagih ~2 menit per
     # jalan; sekali seminggu berarti ~8 menit/bulan, sementara tiap 30 menit
     # akan berarti ~2.880 menit dan melewati kuota gratis sendirian.
-    - cron: "0 1 * * 1"
+    - cron: "23 1 * * 1"
   workflow_dispatch:
 
 concurrency:

@@ -2,9 +2,17 @@ name: collect
 
 on:
   schedule:
-    # Tiap 30 menit. Cron GitHub sering telat beberapa menit, jadi interval
-    # efektifnya 30-45 menit. Itu memadai untuk ambang 0,5% dan untuk harga
-    # logam mulia yang hanya berubah sekali sehari (PRD §8).
+    # Tiap 30 menit, pada menit 7 dan 37. BUKAN :00 dan :30.
+    #
+    # Dokumentasi GitHub: run terjadwal dapat tertunda saat beban tinggi, dan
+    # yang dijadwalkan di awal jam paling sering terkena. Repo ini tidak
+    # mendapat satu pun run terjadwal selama 6 jam dengan cron "*/30 * * * *"
+    # (13 slot :00/:30 terlewat, 0 run) walau workflow active, Actions enabled,
+    # file ada di default branch, dan status GitHub Actions operational.
+    # Menit 7 dan 37 jauh lebih sepi.
+    #
+    # Interval efektifnya tetap 30-45 menit. Itu memadai untuk ambang 0,5% dan
+    # untuk harga logam mulia yang hanya berubah sekali sehari (PRD §8).
     #
     # Dipilih 30 dan bukan 15 menit karena biaya, bukan karena teknis. Repo ini
     # privat, dan GitHub menagih Actions repo privat per job dibulatkan KE ATAS
@@ -12,7 +20,7 @@ on:
     # menit tertagih walau tiap job hanya berjalan ~25 detik, melewati kuota
     # gratis 2.000 menit/bulan sekitar hari ke-21. Cron 30 menit memberi ~1.440
     # menit, dengan sisa lega.
-    - cron: "*/30 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 # Hanya satu siklus berjalan sekaligus. Tanpa ini, dua siklus dapat menulis
