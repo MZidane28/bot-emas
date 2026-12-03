@@ -235,8 +235,9 @@ membaca alasannya.
    pemasangan akan membekukan sigma puluhan hari dan membuat angka cakupannya
    tidak berarti.
 
-22. **Caption Telegram dibatasi 1.024 karakter.** Pesan ramalan sekarang 975,
-   jadi muat, tetapi harga emas akan bertambah digit suatu saat.
+22. **Caption Telegram dibatasi 1.024 karakter.** Pesan ramalan sekarang 914
+   karakter terlihat, jadi muat, tetapi harga emas akan bertambah digit suatu
+   saat.
    `notify.split_caption` memotong di batas paragraf dan mengirim sisanya
    sebagai pesan terpisah, supaya penafiannya tidak hilang diam-diam.
 
@@ -258,6 +259,13 @@ membaca alasannya.
    karakter mentah tetapi hanya 858 yang tampak. Memakai panjang mentah akan
    memotong pesan yang sebenarnya muat, jadi `split_caption` mengukur dengan
    `strip_tags`.
+
+27. **Tesnya harus memakai satuan yang sama.** Setelah `split_caption`
+   diperbaiki, `test_forecast_message_fits_telegram_caption` masih mengukur
+   `len(cap)` mentah. Saat blok ringkasan ditambahkan, tes itu gagal pada 1.026
+   mentah padahal yang terlihat hanya 914 — dan hampir memaksa pemotongan isi
+   yang sebenarnya tidak perlu. Memperbaiki kode tanpa memperbaiki satuan di
+   tesnya meninggalkan jebakan yang menyala di kemudian hari.
 
 ## Ramalan
 
@@ -375,6 +383,20 @@ sekarang.
 
 Pada pemasangan pertama, patokan disemai tanpa mengirim apa pun. Tanpa itu,
 siklus pertama akan mengirim notifikasi untuk "perubahan" dari ketiadaan.
+
+Notifikasi harga dan pesan harian sama-sama diakhiri blok **Posisi harga
+sekarang**: selisih terhadap seminggu dan sebulan lalu, rentang pergerakan
+sebulan terakhir, dan peringkat harga sekarang di dalam rentang itu. Gunanya
+memutuskan sendiri mau menjual sekarang atau menahan dulu.
+
+Blok itu berisi fakta, bukan anjuran. Bot tidak pernah menulis "jual", "beli"
+atau "tahan", karena tebakan arahnya sudah diuji dan tidak lebih baik daripada
+menebak acak (BASELINE.md). Anjuran dari sistem seperti itu cuma kepercayaan
+diri tanpa dasar.
+
+Titik acuan yang lebih jauh dari 5 hari dari target dihilangkan, bukan dipakai
+dengan label tanggal yang salah: data punya lubang, jadi "sebulan lalu" kadang
+tidak punya barisnya.
 
 ## Rahasia
 

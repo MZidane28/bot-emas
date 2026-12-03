@@ -642,6 +642,40 @@ pernyataan bahwa titik ramalan tidak punya daya prediksi tetap ada, berbunyi
 Aturan ini ditegakkan tes, bukan niat baik: `test_messages_are_free_of_technical_jargon`
 menolak daftar istilah tertentu di keempat jenis pesan.
 
+**Tambahan 3 Desember 2026: ringkasan posisi harga, dan batas yang tidak
+dilewati.** Pengguna memakai bot ini untuk satu keputusan: menjual emasnya
+sekarang, atau menahannya dulu. Satu gerakan harga tidak cukup untuk itu.
+Naik 0,70% terdengar banyak sampai terlihat bahwa sebulan terakhir bergerak
+Rp2.329.000-Rp2.518.000, dan harga sekarang masih lebih rendah daripada 20 dari
+30 hari yang terdata.
+
+Karena itu notifikasi harga dan pesan harian sama-sama diakhiri blok
+**Posisi harga sekarang** (`forecast.ringkasan`): selisih terhadap seminggu dan
+sebulan lalu, rentang pergerakan sebulan terakhir, dan peringkat harga sekarang
+di dalam rentang itu.
+
+Isinya **fakta, bukan anjuran.** Bot tidak pernah menulis "jual", "beli",
+"tahan" atau "sebaiknya". Alasannya bukan kehati-hatian hukum, melainkan hasil
+pengukuran sendiri: uji Diebold-Mariano di §9.3b menunjukkan tebakan arah tidak
+lebih baik daripada menebak acak (naive+drift kalah di 0 dari 6 kombinasi, p
+terkecil 0,874). Anjuran jual/tahan dari sistem yang terbukti tidak bisa
+menebak arah adalah kepercayaan diri tanpa dasar, dan penggunanya yang
+menanggung uangnya. Keputusan tetap milik pengguna; tugas bot adalah menaruh
+angka yang relevan di depan matanya.
+
+Dua hal ditegakkan tes: `test_ringkasan_states_facts_and_never_advises` menolak
+kata anjuran, dan `test_ringkasan_omits_reference_point_beyond_tolerance`
+memastikan titik acuan yang lebih jauh dari 5 hari dari target **dihilangkan**,
+bukan dipakai dengan label tanggal yang salah. Data punya lubang (§5.4), jadi
+"sebulan lalu" kadang tidak punya barisnya; diam lebih baik daripada angka dari
+tanggal lain.
+
+Penjelasan berulang di pesan harian dipendekkan untuk memberi ruang blok ini,
+sehingga pesan harian tetap utuh dalam satu caption bersama grafiknya (914 dari
+1.024 karakter terlihat). Batas caption dihitung setelah tag HTML dibaca, bukan
+dari panjang mentah; `test_forecast_message_fits_telegram_caption` mengukurnya
+begitu dan juga menolak pesan yang terpecah.
+
 Berdasarkan literatur, **ekspektasi yang jujur adalah bahwa titik ramalan harian
 tidak akan punya daya prediksi yang berarti.** Yang berguna adalah rentang
 volatilitasnya. Sistem dirancang untuk melaporkan kenyataan itu, bukan

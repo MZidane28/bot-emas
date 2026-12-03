@@ -414,6 +414,12 @@ def price_report(conn, state, now):
                         else _wib(ts_utc), esc(source)))
         lines.append("")
 
+    # Alasan pengguna memakai bot ini adalah memutuskan jual sekarang atau
+    # tahan dulu. Satu gerakan saja tidak cukup untuk itu: naik 0,7% terdengar
+    # banyak sampai terlihat bahwa sebulan terakhir bergerak jauh lebih lebar.
+    # Isinya fakta posisi harga, bukan anjuran; lihat forecast.ringkasan.
+    lines += forecast.ringkasan(conn)
+
     return "\n".join(lines).rstrip(), new_base, biggest, seeded
 
 

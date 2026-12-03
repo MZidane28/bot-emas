@@ -28,7 +28,7 @@ import json
 import math
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import chart
 import evaluate
@@ -46,6 +46,15 @@ LEVELS = (0.80, 0.95)
 METHOD = "ewma"              # pemenang terukur; lihat BASELINE.md
 METHOD_LABEL = "EWMA(0,94) dengan koreksi rasio varians, kuantil normal"
 MIN_HISTORY = 60
+
+# Jendela pembanding untuk ringkasan, dan seberapa jauh titik acuan boleh
+# bergeser. Data punya lubang (lihat README), jadi "sebulan lalu" kadang tidak
+# ada barisnya. Toleransi 5 hari lebih baik daripada diam, tetapi di luar itu
+# barisnya dibuang: lebih baik tidak memberi angka daripada memberi angka yang
+# sebenarnya dari tanggal lain.
+RINGKASAN_JENDELA = ((7, "seminggu lalu"), (30, "sebulan lalu"))
+RINGKASAN_TOLERANSI = 5
+RINGKASAN_RENTANG = 30
 DISCLAIMER = "Ini bukan saran keuangan."
 BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
          "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
@@ -121,6 +130,62 @@ def _dari10(p):
     return "%s dari 10" % _num(p * 10, 1)
 
 
+def _acuan(series, last_date, hari):
+    """Harga terdekat ke `hari` hari sebelum last_date, atau None.
+
+    None bila barisnya lebih jauh dari RINGKASAN_TOLERANSI hari.
+    """
+    target = last_date - timedelta(days=hari)
+    kandidat = [(abs((d - target).days), d, v) for d, v in series if d < last_date]
+    if not kandidat:
+        return None
+    jarak, _, value = min(kandidat)
+    return None if jarak > RINGKASAN_TOLERANSI else value
+
+
+def ringkasan(conn, metric=METRIC):
+    """Baris ringkasan fakta untuk keputusan jual/tahan. [] bila data kurang.
+
+    Fakta saja: posisi harga sekarang dibanding beberapa titik acuan dan
+    dibanding rentang sebulan terakhir. TIDAK ada anjuran jual atau tahan.
+    Bukan karena sopan-sopanan: tebakan arah bot ini sudah diuji dan tidak
+    lebih baik daripada menebak acak (BASELINE.md, uji Diebold-Mariano), jadi
+    anjuran apa pun di sini akan menjadi kepercayaan diri yang tidak ada
+    dasarnya, dan pembaca yang menanggungnya.
+    """
+    series = evaluate.load_series(conn, metric)
+    if len(series) < 2:
+        return []
+    last_date, last = series[-1]
+    lines = []
+
+    for hari, sebut in RINGKASAN_JENDELA:
+        acuan = _acuan(series, last_date, hari)
+        if not acuan:
+            continue
+        beda = last - acuan
+        if not beda:
+            lines.append("\u2022 sama dengan %s" % sebut)
+            continue
+        lines.append("\u2022 %s %s (%s%%) dari %s"
+                     % ("naik" if beda > 0 else "turun", _rp(abs(beda)),
+                        _num(abs(beda) / acuan * 100, 2), sebut))
+
+    jendela = [v for d, v in series
+               if (last_date - d).days <= RINGKASAN_RENTANG]
+    if len(jendela) >= 2:
+        lo, hi = min(jendela), max(jendela)
+        lines.append("\u2022 sebulan ini bergerak <b>%s \u2013 %s</b>"
+                     % (_rp(lo), _rp(hi)))
+        bawah = sum(1 for v in jendela if v < last)
+        lines.append("\u2022 sekarang lebih tinggi daripada <b>%d dari %d "
+                     "hari</b> yang terdata" % (bawah, len(jendela)))
+
+    if not lines:
+        return []
+    return ["\U0001F4CA <b>Posisi harga sekarang</b>"] + lines
+
+
 def chart_png(conn, metric=METRIC):
     """Grafik PNG riwayat harga dengan pita ramalan. None bila data kurang."""
     series = evaluate.load_series(conn, metric)
@@ -171,34 +236,31 @@ def message(conn, metric=METRIC, horizons=HORIZONS, levels=LEVELS):
         "\u2022 lebih aman %s \u2013 %s" % (_rp(lo95_7), _rp(hi95_7)),
         "",
         "<b>Apa artinya</b>",
-        "\u2022 <i>kemungkinan besar</i> = 8 dari 10 kali",
-        "\u2022 <i>lebih aman</i> = 9,5 dari 10 kali",
+        "\u2022 <i>kemungkinan besar</i> 8 dari 10 kali, <i>lebih aman</i> "
+        "9,5 dari 10 kali",
     ]
 
     if cov:
         c80_1, c80_7 = cov.get("0.8@1"), cov.get("0.8@7")
         if c80_1 is not None and c80_7 is not None:
-            lines.append("\u2022 diuji ke harga lama, rentang <i>kemungkinan "
-                         "besar</i> kena <b>%s</b> untuk besok dan <b>%s</b> "
-                         "untuk seminggu" % (_dari10(c80_1), _dari10(c80_7)))
+            lines.append("\u2022 diuji ke harga lama: kena <b>%s</b> besok, "
+                         "<b>%s</b> seminggu" % (_dari10(c80_1), _dari10(c80_7)))
     else:
         lines.append("\u2022 ketepatan rentangnya belum diukur")
 
     lines += [
-        "",
-        "<b>Yang tidak bisa kami lakukan</b>",
-        "\u2022 menebak harga akan naik atau turun \u2014 sudah kami uji, dan "
-        "tebakan arah kami tidak lebih baik daripada menebak acak",
-        "\u2022 jadi yang berguna rentangnya, bukan angka di tengahnya",
-        "",
-        "<b>Membaca grafik</b>",
-        "\u2022 garis biru \u2014 harga yang sudah terjadi",
-        "\u2022 titik merah \u2014 hari ini",
-        "\u2022 hijau tua \u2014 rentang 8 dari 10",
-        "\u2022 hijau muda \u2014 rentang 9,5 dari 10",
-        "",
-        "<i>%s</i>" % DISCLAIMER,
+        "\u2022 arah naik atau turun tidak bisa kami tebak, sudah diuji dan "
+        "tidak lebih baik daripada menebak acak \u2014 pakai rentangnya, bukan "
+        "angka tengahnya",
+        "\u2022 grafik: biru harga lalu, merah hari ini, hijau tua 8 dari 10, "
+        "hijau muda 9,5 dari 10",
     ]
+
+    ring = ringkasan(conn, metric)
+    if ring:
+        lines += [""] + ring
+
+    lines += ["", "<i>%s</i>" % DISCLAIMER]
     return "\n".join(lines)
 
 

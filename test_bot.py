@@ -954,8 +954,47 @@ def test_forecast_message_states_disclaimer_and_method():
                  "kemungkinan besar", "lebih aman",
                  "8 dari 10 kali", "9,5 dari 10 kali",
                  "tidak lebih baik daripada menebak acak",
-                 "garis biru", "titik merah"):
+                 "biru harga lalu", "merah hari ini",
+                 "<b>Posisi harga sekarang</b>"):
         assert want in msg, (want, msg)
+
+
+def test_ringkasan_states_facts_and_never_advises():
+    """Ringkasan tidak boleh menganjurkan jual, beli atau tahan.
+
+    Bukan soal gaya. Tebakan arah bot ini sudah diuji dan tidak lebih baik
+    daripada menebak acak (BASELINE.md), jadi anjuran apa pun di sini adalah
+    kepercayaan diri tanpa dasar, dan pembaca yang menanggung uangnya.
+    """
+    teks = "\n".join(forecast.ringkasan(_forecast_conn())).lower()
+    assert teks, "ringkasan kosong"
+    for kata in ("jual", "beli", "tahan", "sebaiknya", "disarankan",
+                 "sebaiknya", "peluang naik", "prediksi arah"):
+        assert kata not in teks, (kata, teks)
+    # Fakta yang memang harus ada.
+    assert "seminggu lalu" in teks, teks
+    assert "sebulan" in teks, teks
+    assert "lebih tinggi daripada" in teks, teks
+
+
+def test_ringkasan_omits_reference_point_beyond_tolerance():
+    # Data punya lubang. Titik acuan yang terlalu jauh harus DIHILANGKAN,
+    # bukan dipakai dengan label tanggal yang salah.
+    conn = store.connect(":memory:", csv_path=None)
+    hari_ini = date.today()
+    # Hanya hari ini dan 20 hari lalu: "seminggu lalu" tidak punya acuan dalam
+    # toleransi 5 hari, "sebulan lalu" juga tidak (selisih 10 hari).
+    for d, v in ((hari_ini - timedelta(days=20), 2000000.0),
+                 (hari_ini, 2100000.0)):
+        iso = d.strftime("%Y-%m-%d")
+        store.save(conn, [sources.Obs(iso + "T00:00:00+00:00", iso, "uji",
+                                      "lm_pegadaian", 1.0, v, "IDR", None)],
+                   current=False, csv_path=None)
+    teks = "\n".join(forecast.ringkasan(conn))
+    assert "seminggu lalu" not in teks, teks
+    assert "sebulan lalu" not in teks, teks
+    # Rentangnya masih boleh: kedua baris ada di dalam 30 hari.
+    assert "sebulan ini bergerak" in teks, teks
 
 
 def test_forecast_needs_enough_history():
@@ -1026,11 +1065,15 @@ def test_messages_are_free_of_technical_jargon():
 
 
 def test_forecast_message_fits_telegram_caption():
-    # Caption Telegram 1.024 karakter. Kalau lewat, split_caption memotong di
-    # batas paragraf dan sisanya dikirim terpisah, bukan hilang diam-diam.
+    # Caption Telegram 1.024 karakter, DIHITUNG SETELAH TAG DIBACA: <b>x</b>
+    # memakan 1 karakter, bukan 8. Mengukur panjang mentah menolak pesan yang
+    # sebenarnya masuk. Pesan harian harus utuh dalam satu caption bersama
+    # grafiknya, jadi sisa harus kosong.
     msg = forecast.message(_forecast_conn())
     cap, sisa = notify.split_caption(msg)
-    assert len(cap) <= notify.CAPTION_LIMIT, len(cap)
+    assert len(notify.strip_tags(cap)) <= notify.CAPTION_LIMIT, \
+        len(notify.strip_tags(cap))
+    assert not sisa, "pesan harian terpecah: %d karakter tersisa" % len(sisa)
     assert (cap + ("\n\n" + sisa if sisa else "")).replace("\n\n\n", "\n\n") \
         .startswith(cap)
     # Penafian tidak boleh hilang gara-gara pemotongan.
