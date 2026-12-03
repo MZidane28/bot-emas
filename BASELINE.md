@@ -140,9 +140,9 @@ Hasil ini sejalan dengan literatur (LITERATURE.md): pada horizon terpendek, rand
 
 ## Kesimpulan interval
 
-Peringkat menurut rata-rata |selisih cakupan| atas seluruh sel (seri x horizon x tingkat). Makin kecil makin terkalibrasi.
+Peringkat menurut rata-rata selisih mutlak cakupan atas seluruh sel (seri x horizon x tingkat). Makin kecil makin terkalibrasi.
 
-| Peringkat | Metode | Rata-rata |selisih| | Sel |
+| Peringkat | Metode | Rata-rata selisih mutlak | Sel |
 |---|---|---|---|
 | 1 | EWMA 0,94 + rasio | 2,81 pp | 12 |
 | 2 | sd tetap + rasio | 2,98 pp | 12 |
