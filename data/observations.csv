@@ -24356,3 +24356,28 @@ ts_utc,obs_date,source,metric,unit_gram,value,currency,stale_flag,raw_ok,note
 2026-12-03T08:13:15+00:00,,fxratesapi,usdidr,,18433.102929309,IDR,0,1,2026-12-03T08:13:00.000Z
 2026-12-03T08:13:16+00:00,,open.er-api,usdidr,,18428.994166,IDR,0,1,"Thu, 03 Dec 2026 00:02:31 +0000"
 2026-12-03T08:14:32+00:00,,gold-api,spot_xauusd,,3660.01001,USD,0,1,2026-12-03T08:14:12Z
+2026-12-04T07:27:32+00:00,,gold-api,spot_xauusd,,3639.219971,USD,0,1,2026-12-04T07:27:14Z
+2026-12-04T07:27:32+00:00,,fxratesapi,usdidr,,18423.002000369,IDR,0,1,2026-12-04T07:27:00.000Z
+2026-12-04T07:27:32+00:00,,open.er-api,usdidr,,18438.224926,IDR,0,1,"Fri, 04 Dec 2026 00:02:32 +0000"
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,0.5,2502000.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,1.0,2385000.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,2.0,2356000.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,5.0,2338600.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,10.0,2332400.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,25.0,2319760.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,50.0,2317920.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,100.0,2316770.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,250.0,2311080.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,500.0,2311078.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_pegadaian,1000.0,2311078.0,IDR,0,1,stempel 2026-12-04
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,0.5,2780000.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,1.0,2690000.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,2.0,2510000.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,5.0,2495000.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,10.0,2590000.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,25.0,2484480.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,50.0,2482900.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,100.0,2482120.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,250.0,2481060.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,500.0,2480640.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
+2026-12-04T07:27:34+00:00,2026-12-04,harga-emas.org/home,lm_antam,1000.0,2480600.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 42 hari
