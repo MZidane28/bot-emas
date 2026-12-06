@@ -24447,3 +24447,6 @@ ts_utc,obs_date,source,metric,unit_gram,value,currency,stale_flag,raw_ok,note
 2026-12-06T13:15:32+00:00,,gold-api,spot_xauusd,,3795.149902,USD,0,1,2026-12-06T13:15:18Z
 2026-12-06T13:15:33+00:00,,fxratesapi,usdidr,,18405.003476819,IDR,0,1,2026-12-06T13:15:00.000Z
 2026-12-06T13:15:33+00:00,,open.er-api,usdidr,,18413.093907,IDR,0,1,"Sun, 06 Dec 2026 00:02:31 +0000"
+2026-12-06T21:27:58+00:00,,gold-api,spot_xauusd,,3795.149902,USD,0,1,2026-12-06T21:27:49Z
+2026-12-06T21:27:58+00:00,,fxratesapi,usdidr,,18405.003320481,IDR,0,1,2026-12-06T21:27:00.000Z
+2026-12-06T21:27:58+00:00,,open.er-api,usdidr,,18413.093907,IDR,0,1,"Sun, 06 Dec 2026 00:02:31 +0000"
