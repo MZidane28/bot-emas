@@ -1,6 +1,6 @@
 # Evaluasi baseline ramalan
 
-Dihasilkan `python3 evaluate.py --report` pada 2026-12-03.
+Dihasilkan `python3 evaluate.py --report` pada 2026-12-07.
 
 Metode: walk-forward, drift diestimasi hanya dari data sampai `t`,
 pasangan `(t, t+h)` dibentuk menurut kalender (PRD §9.6).
@@ -50,14 +50,14 @@ Cakupan empiris: berapa persen harga sebenarnya jatuh di dalam interval. Target 
 
 ### lm_pegadaian (1 gram)
 
-404 observasi, 2025-07-07 sampai 2026-12-03. Simpangan baku return harian 0,952% dari 400 pasangan hari berurutan.
+408 observasi, 2025-07-07 sampai 2026-12-07. Simpangan baku return harian 0,949% dari 404 pasangan hari berurutan.
 
 | Horizon | n | Model | RMSE | MAE | MAPE | R² return | Akurasi arah | Hari naik | Hari datar | Statistik DM | p dua sisi |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 hari | 340 | naif | 27859 | 16921 | 0,632% | -0,0043 | - | 40,29% | 21,76% | acuan | - |
-| 1 hari | 340 | naif+drift | 27872 | 17549 | 0,655% | 0,0030 | 40,29% | 40,29% | 21,76% | 0,049 | 0,961 |
-| 7 hari | 328 | naif | 78447 | 58366 | 2,207% | -0,0297 | - | 53,96% | 2,13% | acuan | - |
-| 7 hari | 328 | naif+drift | 78554 | 58774 | 2,210% | 0,0146 | 53,96% | 53,96% | 2,13% | 0,029 | 0,976 |
+| 1 hari | 344 | naif | 27747 | 16852 | 0,630% | -0,0050 | - | 40,41% | 22,09% | acuan | - |
+| 1 hari | 344 | naif+drift | 27756 | 17474 | 0,653% | 0,0027 | 40,41% | 40,41% | 22,09% | 0,033 | 0,974 |
+| 7 hari | 332 | naif | 78044 | 58018 | 2,195% | -0,0311 | - | 54,52% | 2,11% | acuan | - |
+| 7 hari | 332 | naif+drift | 78123 | 58340 | 2,194% | 0,0140 | 54,52% | 54,52% | 2,11% | 0,022 | 0,982 |
 
 #### Cakupan interval, lm_pegadaian
 
@@ -65,26 +65,26 @@ Cakupan empiris: berapa persen harga sebenarnya jatuh di dalam interval. Target 
 
 | Nominal | Horizon | Metode | Cakupan | Selisih | Lebar | n |
 |---|---|---|---|---|---|---|
-| 95% | 1 hari | GARCH + FHS + rasio | 93,15% | -1,85 pp | 3,47% | 336 |
-| 95% | 1 hari | EWMA 0,94 + rasio | 94,05% | -0,95 pp | 3,60% | 336 |
-| 95% | 1 hari | sd tetap + rasio | 94,64% | -0,36 pp | 3,53% | 336 |
-| 95% | 1 hari | historis h hari | 92,26% | -2,74 pp | 3,36% | 336 |
-| 95% | 1 hari | GARCH(1,1)-t (§9.3) | 93,45% | -1,55 pp | 3,29% | 336 |
-| 95% | 7 hari | GARCH + FHS + rasio | 89,20% | -5,80 pp | 9,93% | 324 |
-| 95% | 7 hari | EWMA 0,94 + rasio | 91,98% | -3,02 pp | 10,69% | 324 |
-| 95% | 7 hari | sd tetap + rasio | 92,28% | -2,72 pp | 10,41% | 324 |
-| 95% | 7 hari | historis h hari | 86,73% | -8,27 pp | 10,49% | 324 |
-| 95% | 7 hari | GARCH(1,1)-t (§9.3) | 87,35% | -7,65 pp | 8,69% | 324 |
-| 80% | 1 hari | GARCH + FHS + rasio | 74,70% | -5,30 pp | 1,85% | 336 |
-| 80% | 1 hari | EWMA 0,94 + rasio | 82,14% | 2,14 pp | 2,35% | 336 |
-| 80% | 1 hari | sd tetap + rasio | 84,82% | 4,82 pp | 2,31% | 336 |
-| 80% | 1 hari | historis h hari | 75,30% | -4,70 pp | 1,89% | 336 |
-| 80% | 1 hari | GARCH(1,1)-t (§9.3) | 72,92% | -7,08 pp | 1,76% | 336 |
-| 80% | 7 hari | GARCH + FHS + rasio | 69,14% | -10,86 pp | 6,06% | 324 |
-| 80% | 7 hari | EWMA 0,94 + rasio | 75,62% | -4,38 pp | 6,99% | 324 |
-| 80% | 7 hari | sd tetap + rasio | 79,01% | -0,99 pp | 6,80% | 324 |
-| 80% | 7 hari | historis h hari | 75,31% | -4,69 pp | 6,32% | 324 |
-| 80% | 7 hari | GARCH(1,1)-t (§9.3) | 57,72% | -22,28 pp | 4,66% | 324 |
+| 95% | 1 hari | GARCH + FHS + rasio | 93,24% | -1,76 pp | 3,47% | 340 |
+| 95% | 1 hari | EWMA 0,94 + rasio | 94,12% | -0,88 pp | 3,59% | 340 |
+| 95% | 1 hari | sd tetap + rasio | 94,71% | -0,29 pp | 3,54% | 340 |
+| 95% | 1 hari | historis h hari | 92,35% | -2,65 pp | 3,36% | 340 |
+| 95% | 1 hari | GARCH(1,1)-t (§9.3) | 93,53% | -1,47 pp | 3,29% | 340 |
+| 95% | 7 hari | GARCH + FHS + rasio | 89,33% | -5,67 pp | 9,93% | 328 |
+| 95% | 7 hari | EWMA 0,94 + rasio | 92,07% | -2,93 pp | 10,67% | 328 |
+| 95% | 7 hari | sd tetap + rasio | 92,38% | -2,62 pp | 10,41% | 328 |
+| 95% | 7 hari | historis h hari | 86,89% | -8,11 pp | 10,51% | 328 |
+| 95% | 7 hari | GARCH(1,1)-t (§9.3) | 87,50% | -7,50 pp | 8,69% | 328 |
+| 80% | 1 hari | GARCH + FHS + rasio | 75,00% | -5,00 pp | 1,85% | 340 |
+| 80% | 1 hari | EWMA 0,94 + rasio | 82,35% | 2,35 pp | 2,35% | 340 |
+| 80% | 1 hari | sd tetap + rasio | 85,00% | 5,00 pp | 2,31% | 340 |
+| 80% | 1 hari | historis h hari | 75,59% | -4,41 pp | 1,89% | 340 |
+| 80% | 1 hari | GARCH(1,1)-t (§9.3) | 73,24% | -6,76 pp | 1,76% | 340 |
+| 80% | 7 hari | GARCH + FHS + rasio | 69,51% | -10,49 pp | 6,06% | 328 |
+| 80% | 7 hari | EWMA 0,94 + rasio | 75,91% | -4,09 pp | 6,97% | 328 |
+| 80% | 7 hari | sd tetap + rasio | 79,27% | -0,73 pp | 6,81% | 328 |
+| 80% | 7 hari | historis h hari | 75,61% | -4,39 pp | 6,32% | 328 |
+| 80% | 7 hari | GARCH(1,1)-t (§9.3) | 58,23% | -21,77 pp | 4,66% | 328 |
 
 ### lm_antam (1 gram)
 
@@ -144,15 +144,15 @@ Peringkat menurut rata-rata selisih mutlak cakupan atas seluruh sel (seri x hori
 
 | Peringkat | Metode | Rata-rata selisih mutlak | Sel |
 |---|---|---|---|
-| 1 | EWMA 0,94 + rasio | 2,81 pp | 12 |
-| 2 | sd tetap + rasio | 2,98 pp | 12 |
-| 3 | GARCH + FHS + rasio | 4,81 pp | 12 |
-| 4 | historis h hari | 4,92 pp | 12 |
-| 5 | GARCH(1,1)-t (§9.3) | 8,06 pp | 12 |
+| 1 | EWMA 0,94 + rasio | 2,79 pp | 12 |
+| 2 | sd tetap + rasio | 2,96 pp | 12 |
+| 3 | GARCH + FHS + rasio | 4,74 pp | 12 |
+| 4 | historis h hari | 4,85 pp | 12 |
+| 5 | GARCH(1,1)-t (§9.3) | 7,97 pp | 12 |
 
 Metode paling terkalibrasi: **EWMA 0,94 + rasio**.
 
-**GARCH(1,1)-t seperti ditetapkan PRD §9.3 berada di peringkat 5 dari 5, dengan rata-rata simpangan 8,06 pp.** Itu bukan kegagalan GARCH sebagai model volatilitas, melainkan kegagalan asumsi Student-t pada seri ini: 11%-22% return hariannya tepat nol karena harga fisik sering ditahan sehari penuh, dan MLE menanggapi lonjakan massa di nol itu dengan nu 2,7-3,3. Student-t terstandar dengan nu sekecil itu punya kuantil TENGAH lebih sempit daripada normal, sehingga interval 80%-nya jauh terlalu sempit.
+**GARCH(1,1)-t seperti ditetapkan PRD §9.3 berada di peringkat 5 dari 5, dengan rata-rata simpangan 7,97 pp.** Itu bukan kegagalan GARCH sebagai model volatilitas, melainkan kegagalan asumsi Student-t pada seri ini: 11%-22% return hariannya tepat nol karena harga fisik sering ditahan sehari penuh, dan MLE menanggapi lonjakan massa di nol itu dengan nu 2,7-3,3. Student-t terstandar dengan nu sekecil itu punya kuantil TENGAH lebih sempit daripada normal, sehingga interval 80%-nya jauh terlalu sempit.
 
 Dua koreksi yang terukur penting, keduanya berlaku untuk semua metode:
 
