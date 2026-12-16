@@ -1,7 +1,7 @@
 {
  "fail_alerted": false,
  "fail_streak": 0,
- "last_forecast": "2026-12-15",
+ "last_forecast": "2026-12-16",
  "last_sent": "2026-12-15T11:21:03.198426+00:00",
  "series": {
   "lm_pegadaian:1.0": {
