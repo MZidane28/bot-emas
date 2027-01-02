@@ -25293,3 +25293,6 @@ ts_utc,obs_date,source,metric,unit_gram,value,currency,stale_flag,raw_ok,note
 2027-01-02T01:10:20+00:00,2027-01-02,harga-emas.org/home,lm_antam,250.0,2481060.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 71 hari
 2027-01-02T01:10:20+00:00,2027-01-02,harga-emas.org/home,lm_antam,500.0,2480640.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 71 hari
 2027-01-02T01:10:20+00:00,2027-01-02,harga-emas.org/home,lm_antam,1000.0,2480600.0,IDR,1,1,stempel 2026-10-23 | KOLOM BASI: tertinggal 71 hari
+2027-01-02T08:24:18+00:00,,gold-api,spot_xauusd,,3577.629883,USD,0,1,2027-01-02T08:24:01Z
+2027-01-02T08:24:19+00:00,,fxratesapi,usdidr,,18666.002986433,IDR,0,1,2027-01-02T08:24:00.000Z
+2027-01-02T08:24:19+00:00,,open.er-api,usdidr,,18504.276371,IDR,0,1,"Sat, 02 Jan 2027 00:02:31 +0000"
